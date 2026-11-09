@@ -3,12 +3,12 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	content "feedchamber/internal/content/service"
 	"net/http"
 	"sort"
 	"strings"
 
 	"feedchamber/internal/pkg"
-	"feedchamber/internal/service"
 
 	"github.com/sirupsen/logrus"
 )
@@ -155,7 +155,7 @@ func (s *Server) handleToolCall(ctx context.Context, req Request, ident *Identit
 	// 把调用者身份注入 ctx：service 层的可见性与所有权判定（PostViewer /
 	// canViewPost / CheckViewablePost）都从这里读 viewer。不注入就一律按游客
 	// TL0 算——作者读不到自己的待审帖，login/level 版面帖也读不到。
-	ctx = service.WithViewerRole(service.WithViewerID(ctx, ident.UserID), ident.Role)
+	ctx = content.WithViewerRole(content.WithViewerID(ctx, ident.UserID), ident.Role)
 	result, err := tool.Handler(ctx, ToolInput{
 		UserID:     ident.UserID,
 		Role:       ident.Role,

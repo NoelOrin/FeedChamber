@@ -3,12 +3,15 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	content "feedchamber/internal/content/service"
+	engagement "feedchamber/internal/engagement/service"
+	identity "feedchamber/internal/identity/service"
+	ops "feedchamber/internal/ops/service"
 	"fmt"
 	"strings"
 
 	"feedchamber/internal/model"
 	"feedchamber/internal/pkg"
-	"feedchamber/internal/service"
 )
 
 // ToolsDeps 是工具集所需的服务。
@@ -17,14 +20,14 @@ import (
 // 唯一的例外是 CustomizeSvc——它被以 WriteSourceMachine 调用，
 // 由 service 层决定高风险内容是否落草稿。
 type ToolsDeps struct {
-	Posts     service.PostService
-	Contents  service.ContentService
-	Likes     service.LikeService
-	Favorites service.FavoriteService
-	Spaces    service.SpaceService
-	Tags      service.TagService
-	Users     service.UserService
-	Customize service.CustomizeService
+	Posts     content.PostService
+	Contents  content.ContentService
+	Likes     engagement.LikeService
+	Favorites engagement.FavoriteService
+	Spaces    content.SpaceService
+	Tags      content.TagService
+	Users     identity.UserService
+	Customize ops.CustomizeService
 	MaxBytes  int
 }
 
@@ -360,12 +363,12 @@ func registerCustomizeTools(r *Registry, d ToolsDeps) {
 			if err := in.DecodeArgs(&args); err != nil {
 				return nil, pkg.NewAppError(pkg.INVALID_PARAMS, "参数解析失败")
 			}
-			machine := service.WriteActor{
+			machine := ops.WriteActor{
 				UserID:     in.UserID,
-				Source:     service.WriteSourceMachine,
+				Source:     ops.WriteSourceMachine,
 				CanPublish: in.CanPublish,
 			}
-			input := service.SnippetInput{
+			input := ops.SnippetInput{
 				Kind: args.Kind, Position: args.Position,
 				Content: args.Content, Enabled: args.Enabled, Sort: args.Sort,
 			}
@@ -414,13 +417,13 @@ func registerCustomizeTools(r *Registry, d ToolsDeps) {
 		}`),
 		Handler: func(ctx context.Context, in ToolInput) (any, error) {
 			var args struct {
-				Items []service.ThemeTokenInput `json:"items"`
+				Items []ops.ThemeTokenInput `json:"items"`
 			}
 			if err := in.DecodeArgs(&args); err != nil {
 				return nil, pkg.NewAppError(pkg.INVALID_PARAMS, "参数解析失败")
 			}
-			res, err := d.Customize.SetThemeTokens(ctx, args.Items, service.WriteActor{
-				UserID: in.UserID, Source: service.WriteSourceMachine, CanPublish: in.CanPublish,
+			res, err := d.Customize.SetThemeTokens(ctx, args.Items, ops.WriteActor{
+				UserID: in.UserID, Source: ops.WriteSourceMachine, CanPublish: in.CanPublish,
 			})
 			if err != nil {
 				return nil, err
@@ -463,8 +466,8 @@ func registerCustomizeTools(r *Registry, d ToolsDeps) {
 			if err := in.DecodeArgs(&args); err != nil {
 				return nil, pkg.NewAppError(pkg.INVALID_PARAMS, "参数解析失败")
 			}
-			machine := service.WriteActor{UserID: in.UserID, Source: service.WriteSourceMachine, CanPublish: in.CanPublish}
-			input := service.NavItemInput{
+			machine := ops.WriteActor{UserID: in.UserID, Source: ops.WriteSourceMachine, CanPublish: in.CanPublish}
+			input := ops.NavItemInput{
 				Label: args.Label, Href: args.Href, Icon: args.Icon,
 				Sort: args.Sort, Visibility: args.Visibility,
 				MinLevel: args.MinLevel, Enabled: args.Enabled,
@@ -521,8 +524,8 @@ func registerCustomizeTools(r *Registry, d ToolsDeps) {
 			if err := in.DecodeArgs(&args); err != nil {
 				return nil, pkg.NewAppError(pkg.INVALID_PARAMS, "参数解析失败")
 			}
-			machine := service.WriteActor{UserID: in.UserID, Source: service.WriteSourceMachine, CanPublish: in.CanPublish}
-			input := service.HomeModuleInput{
+			machine := ops.WriteActor{UserID: in.UserID, Source: ops.WriteSourceMachine, CanPublish: in.CanPublish}
+			input := ops.HomeModuleInput{
 				Kind: args.Kind, Title: args.Title, Sort: args.Sort,
 				Visibility: args.Visibility, MinLevel: args.MinLevel,
 				Config: args.Config, Enabled: args.Enabled,
@@ -573,8 +576,8 @@ func registerCustomizeTools(r *Registry, d ToolsDeps) {
 			if err := in.DecodeArgs(&args); err != nil {
 				return nil, pkg.NewAppError(pkg.INVALID_PARAMS, "参数解析失败")
 			}
-			machine := service.WriteActor{UserID: in.UserID, Source: service.WriteSourceMachine, CanPublish: in.CanPublish}
-			input := service.CustomPageInput{
+			machine := ops.WriteActor{UserID: in.UserID, Source: ops.WriteSourceMachine, CanPublish: in.CanPublish}
+			input := ops.CustomPageInput{
 				Slug: args.Slug, Title: args.Title, Content: args.Content, Status: args.Status,
 			}
 			if args.ID == "" {
@@ -600,7 +603,7 @@ func registerCustomizeTools(r *Registry, d ToolsDeps) {
 //
 // applied 必须如实回给调用方：AI 需要知道「改了」与「改了但没生效」的区别，
 // 否则它会告诉用户「已改好」，而站点上什么都没变。
-func writePayload(key string, entity any, res service.WriteResult) map[string]any {
+func writePayload(key string, entity any, res ops.WriteResult) map[string]any {
 	out := map[string]any{
 		key:       entity,
 		"applied": res.Applied,

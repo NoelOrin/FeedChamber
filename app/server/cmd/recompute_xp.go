@@ -2,12 +2,12 @@ package cmd
 
 import (
 	"context"
+	growth "feedchamber/internal/growth/service"
 	"fmt"
 
 	"feedchamber/internal/config"
 	"feedchamber/internal/db"
 	"feedchamber/internal/repository"
-	"feedchamber/internal/service"
 
 	"github.com/spf13/cobra"
 )
@@ -25,7 +25,7 @@ var recomputeXPCmd = &cobra.Command{
 		}
 		defer store.Close()
 
-		svc := service.NewTrustService(repository.NewUserRepository(store), repository.NewTrustRepository(store), nil, nil)
+		svc := growth.NewTrustService(repository.NewUserRepository(store), repository.NewTrustRepository(store), nil, nil)
 		n, err := svc.RecomputeAll(context.Background())
 		if err != nil {
 			return err

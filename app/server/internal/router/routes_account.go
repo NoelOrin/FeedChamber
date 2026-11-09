@@ -10,9 +10,9 @@ func (r *reg) accountRoutes() {
 
 	// Check-in
 	protected.PartyFunc("/checkin", func(c iris.Party) {
-		c.Post("", h.CheckIn.CheckIn)
-		c.Get("/status", h.CheckIn.GetStatus)
-		c.Get("/history", h.CheckIn.GetHistory)
+		c.Post("", h.Growth.CheckIn.CheckIn)
+		c.Get("/status", h.Growth.CheckIn.GetStatus)
+		c.Get("/history", h.Growth.CheckIn.GetHistory)
 	})
 
 	// -- API Keys (auth required) ---------------------------
@@ -24,9 +24,9 @@ func (r *reg) accountRoutes() {
 
 	// -- Drafts (auth required) ------------------------------
 	protected.PartyFunc("/drafts", func(d iris.Party) {
-		d.Post("/save", h.Draft.Save)
-		d.Post("/list", h.Draft.List)
-		d.Post("/{id}/delete", h.Draft.Delete)
+		d.Post("/save", h.Content.Draft.Save)
+		d.Post("/list", h.Content.Draft.List)
+		d.Post("/{id}/delete", h.Content.Draft.Delete)
 	})
 
 	// -- Sessions (auth required) --------------------------------
@@ -38,8 +38,8 @@ func (r *reg) accountRoutes() {
 
 	// -- Themes (auth required, self preference) -------------------------
 	protected.PartyFunc("/themes", func(th iris.Party) {
-		th.Post("/preference", h.Theme.GetPreference)
-		th.Post("/preference/update", h.Theme.SetPreference)
+		th.Post("/preference", h.Ops.Theme.GetPreference)
+		th.Post("/preference/update", h.Ops.Theme.SetPreference)
 	})
 
 	// -- Security / Risk Control (auth required) ------------------

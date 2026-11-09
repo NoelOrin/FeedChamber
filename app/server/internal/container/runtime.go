@@ -2,11 +2,11 @@ package container
 
 import (
 	"context"
+	engagement "feedchamber/internal/engagement/service"
 	"fmt"
 
 	"feedchamber/internal/plugin"
 	"feedchamber/internal/plugin/pluginevent"
-	"feedchamber/internal/service"
 
 	"github.com/sirupsen/logrus"
 )
@@ -17,7 +17,7 @@ import (
 // what makes it safe to construct inside tests.
 type Runtime struct {
 	c               *Container
-	notifDispatcher *service.NotifDispatcher
+	notifDispatcher *engagement.NotifDispatcher
 	// workers is keyed by name so a shutdown that hangs is attributable in logs.
 	workers map[string]context.CancelFunc
 	// parentCancel 取消传给 Start 的派生 ctx。Gate/Trust 的 StartSyncSubscriber
@@ -42,7 +42,7 @@ func (c *Container) Start(ctx context.Context) (*Runtime, error) {
 		return nil, fmt.Errorf("seed default badges: %w", err)
 	}
 
-	r.notifDispatcher = service.SubscribeNotifications(c.EventBus, c.NotificationSvc)
+	r.notifDispatcher = engagement.SubscribeNotifications(c.EventBus, c.NotificationSvc)
 	c.WebhookSvc.Subscribe(c.EventBus)
 
 	r.workers["view_count_flusher"] = c.PostSvc.StartViewCountFlusher(ctx)
@@ -133,5 +133,5 @@ func (r *Runtime) Shutdown() {
 	if r.notifDispatcher != nil {
 		r.notifDispatcher.Shutdown()
 	}
-	service.ShutdownNotificationEmailDispatcher(r.c.NotificationSvc)
+	engagement.ShutdownNotificationEmailDispatcher(r.c.NotificationSvc)
 }

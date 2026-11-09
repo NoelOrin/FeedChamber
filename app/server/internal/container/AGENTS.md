@@ -86,3 +86,12 @@ func (r *Runtime) Shutdown()                                 // 冲刷浏览量 
 ## 插件 fetcher 注入（2026-11-05）
 
 `New` 里追加 `c.PluginSvc.SetFetcher(service.NewExecPluginFetcher())`：不注入时 `Install` 只登记、不拉代码（测试与「代码已手工就位」场景）。`PluginVersionRepo` 随 `NewPluginVersionRepository(d.Store)` 构造并传给 `NewPluginService`（可选第 5 参）。
+
+## 与领域骨架的关系（2026-11-09）
+
+容器**不感知域**：它依旧构造全部 repo/service 并挂在 `Container` 上。域的概念只出现在两层：
+
+- `internal/<domain>/service` 与 `/handler` 的目录组织与 import 方向；
+- `server/wiring.go` 把容器里的服务**按域**映射进各域 `handler.Deps`。
+
+因此拆分域不需要改 `container.New`，也不需要改 `Runtime` 的 worker 清单。

@@ -2,11 +2,14 @@ package container
 
 import (
 	"context"
+	content "feedchamber/internal/content/service"
+	core "feedchamber/internal/core/service"
+	engagement "feedchamber/internal/engagement/service"
+	ops "feedchamber/internal/ops/service"
 
 	"feedchamber/internal/pkg/kvstore"
 	"feedchamber/internal/plugin"
 	"feedchamber/internal/repository"
-	"feedchamber/internal/service"
 )
 
 // 本文件把 container 里的真实 service 适配成 internal/plugin.APIDeps 的七个
@@ -21,7 +24,7 @@ import (
 // 固定用 context.Background()，绝不能把 HTTP 请求 ctx 透进来（请求结束即杀
 // 掉插件进程）。
 
-// hostRuntime 把 *plugin.Host 适配成 service.PluginRuntime。
+// hostRuntime 把 *plugin.Host 适配成 ops.PluginRuntime。
 type hostRuntime struct {
 	host *plugin.Host
 }
@@ -39,8 +42,8 @@ func (r hostRuntime) Running(id string) bool     { return r.host.Running(id) }
 // PostWriter 接缝。插件语义是「加一个标签」，而 SetPostTags 是整组替换，
 // 所以先读回已有标签再追加——否则插件每加一个标签就会把其它标签抹掉。
 type postWriterWithTags struct {
-	posts service.PostService
-	tags  service.TagService
+	posts content.PostService
+	tags  content.TagService
 }
 
 func (a postWriterWithTags) SetStatus(ctx context.Context, postID, status string) error {
@@ -63,7 +66,7 @@ func (a postWriterWithTags) AddTag(ctx context.Context, postID, tag string) erro
 	return a.tags.SetPostTags(ctx, postID, names)
 }
 
-type commentWriter struct{ svc service.ContentService }
+type commentWriter struct{ svc content.ContentService }
 
 func (a commentWriter) SetStatus(ctx context.Context, commentID, status string) error {
 	return a.svc.SetStatusForPlugin(ctx, commentID, status)
@@ -87,7 +90,9 @@ func (a userReader) GetEmail(ctx context.Context, userID string) (string, error)
 	return u.Email, nil
 }
 
-type notifier struct{ svc service.NotificationService }
+type notifier struct {
+	svc engagement.NotificationService
+}
 
 func (a notifier) Send(ctx context.Context, userID, title, body string) error {
 	// 插件发的通知统一用 "plugin" 类型、sender 为空（系统来源）。
@@ -109,7 +114,7 @@ func (a pluginKV) Set(ctx context.Context, key, value string) error {
 }
 
 type slotWriter struct {
-	svc      service.SlotService
+	svc      ops.SlotService
 	pluginID string
 }
 
@@ -121,7 +126,7 @@ func (a slotWriter) Delete(ctx context.Context, slot string) error {
 	return a.svc.DeleteForPlugin(ctx, a.pluginID, slot)
 }
 
-type auditRecorder struct{ svc service.AuditLogService }
+type auditRecorder struct{ svc core.AuditLogService }
 
 func (a auditRecorder) RecordPluginAction(ctx context.Context, pluginID, action, target, detail string) error {
 	return a.svc.Record(ctx, "plugin:"+pluginID, action, target, detail)

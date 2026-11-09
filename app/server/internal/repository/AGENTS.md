@@ -68,6 +68,12 @@
 
 `plugin_version.go` / `plugin_version_sql.go`：`Create` / `ListByPlugin`（`created_at DESC`）/ `Get` / `DeleteByPlugin`（卸载时清理历史）。
 
+## 共享类型已下沉
+
+`SitemapEntry` 的实际定义已移到 `internal/model`（ops 的 SEO handler 需要渲染 sitemap，而 handler 层不得 import 本包）。`repository` 保留 `type SitemapEntry = model.SitemapEntry` 别名，使既有查询签名不变。
+
+新增投影类型时同样判断：**只有 repository 自己用** → 留本包；**handler 也要用** → 放 `internal/model`。
+
 ## 浏览记录 / 续读位置（2026-11-09）
 
 - `post.go` / `post_sql.go` 新增 `ListReadByUser(ctx, userID, filter, offset, limit)`，是帖子读取面的**第 7 个出口**（INNER JOIN `topic_read_states`）。它复用 `buildPostListWhere`（软删 + `buildVisibilityWhere`）**在 SQL 里过滤**：先取一页再在 Go 里筛会让 `total` 说谎、页码翻不到，并泄露受限帖存在性。排序用 `COALESCE(last_viewed_at, last_read_at)` 兼容升级前只有读标记的存量行，总数走 `COUNT(*) OVER()`。

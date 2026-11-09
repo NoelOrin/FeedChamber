@@ -20,10 +20,10 @@
 package router
 
 import (
+	shared "feedchamber/internal/app/handler"
 	"time"
 
 	"feedchamber/internal/gateway"
-	"feedchamber/internal/handler"
 	"feedchamber/internal/middleware"
 
 	"github.com/kataras/iris/v12"
@@ -40,7 +40,7 @@ type reg struct {
 	// 任何 protected 路由之前）才创建并赋值：party 的中间件在注册路由那一刻取快照，
 	// 且子 party 与父 party 共用底层数组空闲槽，创建时机提前会改写后续路由的中间件链。
 	protected iris.Party
-	h         *handler.Handler
+	h         *shared.Handler
 	deps      middleware.Deps
 	gw        *gateway.Gateway
 }
@@ -54,7 +54,7 @@ type reg struct {
 //
 // Register 自身只留 v1 party 的创建、app 根注册、v1.Use 链与 protected 的网关挂载，
 // 路由按域分给同包的段函数，调用顺序就是原函数体的顺序。
-func Register(app *iris.Application, h *handler.Handler, deps middleware.Deps, gw *gateway.Gateway) {
+func Register(app *iris.Application, h *shared.Handler, deps middleware.Deps, gw *gateway.Gateway) {
 	v1 := app.Party("/api/v1")
 
 	// ── Well-Known (OIDC SSO discovery, app root) ─────────────────
@@ -100,12 +100,12 @@ func Register(app *iris.Application, h *handler.Handler, deps middleware.Deps, g
 
 	// ── Public (no auth required) ─────────────────────────────
 	v1.Get("/health", h.Health)
-	app.Get("/sitemap.xml", h.SEO.SitemapIndex)
-	app.Get("/sitemap-posts.xml", h.SEO.Sitemap)
-	app.Get("/sitemap-spaces.xml", h.SEO.SitemapSpaces)
-	app.Get("/sitemap-tags.xml", h.SEO.SitemapTags)
-	app.Get("/robots.txt", h.SEO.Robots)
-	app.Get("/latest.rss", h.SEO.LatestRSS)
+	app.Get("/sitemap.xml", h.Ops.SEO.SitemapIndex)
+	app.Get("/sitemap-posts.xml", h.Ops.SEO.Sitemap)
+	app.Get("/sitemap-spaces.xml", h.Ops.SEO.SitemapSpaces)
+	app.Get("/sitemap-tags.xml", h.Ops.SEO.SitemapTags)
+	app.Get("/robots.txt", h.Ops.SEO.Robots)
+	app.Get("/latest.rss", h.Ops.SEO.LatestRSS)
 
 	r := &reg{app: app, v1: v1, h: h, deps: deps, gw: gw}
 	// 其余路由按域拆在同包的 routes_*.go 里，下面的调用顺序就是原函数体的顺序。

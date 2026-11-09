@@ -34,17 +34,6 @@ definitions:
       page_size:
         type: integer
     type: object
-  handler.ListParams:
-    properties:
-      end_time:
-        type: string
-      page:
-        type: integer
-      page_size:
-        type: integer
-      start_time:
-        type: string
-    type: object
   handler.PublishCustomPageRequest:
     properties:
       publish:
@@ -131,6 +120,17 @@ definitions:
   handler.sendMessageReq:
     properties:
       body:
+        type: string
+    type: object
+  httpx.ListParams:
+    properties:
+      end_time:
+        type: string
+      page:
+        type: integer
+      page_size:
+        type: integer
+      start_time:
         type: string
     type: object
   model.ActivityResponse:
@@ -6163,7 +6163,7 @@ paths:
         in: body
         name: body
         schema:
-          $ref: '#/definitions/handler.ListParams'
+          $ref: '#/definitions/httpx.ListParams'
       produces:
       - application/json
       responses:
@@ -6257,7 +6257,7 @@ paths:
         in: body
         name: body
         schema:
-          $ref: '#/definitions/handler.ListParams'
+          $ref: '#/definitions/httpx.ListParams'
       produces:
       - application/json
       responses:
@@ -10467,7 +10467,7 @@ paths:
     get:
       consumes:
       - application/json
-      description: 根据用户 ID 获取用户公开资料（含帖子/评论/点赞统计）
+      description: 返回公开资料；登录用户额外得到 is_following
       parameters:
       - description: 用户 ID
         in: path
@@ -10490,7 +10490,7 @@ paths:
           description: Not Found
           schema:
             $ref: '#/definitions/pkg.Response'
-      summary: 获取用户公开资料
+      summary: 用户公开主页
       tags:
       - 用户
   /user/{id}/role/update:
@@ -11016,7 +11016,7 @@ paths:
         in: body
         name: body
         schema:
-          $ref: '#/definitions/handler.ListParams'
+          $ref: '#/definitions/httpx.ListParams'
       produces:
       - application/json
       responses:
@@ -11060,7 +11060,7 @@ paths:
         in: body
         name: body
         schema:
-          $ref: '#/definitions/handler.ListParams'
+          $ref: '#/definitions/httpx.ListParams'
       produces:
       - application/json
       responses:

@@ -18,12 +18,12 @@ func (r *reg) motionRoutes() {
 
 	// ── Motion ────────────────────────────────────────────────
 	protected.PartyFunc("/motions", func(m iris.Party) {
-		m.Post("/create", middleware.RateLimit(deps.Limiter, "motion_create", 10, time.Minute), h.Motion.Create)
-		m.Post("/list", h.Motion.List)
-		m.Get("/{id}", h.Motion.Get)
-		m.Post("/{id}/vote", middleware.RateLimit(deps.Limiter, "motion_vote", 30, time.Minute), h.Motion.Vote)
-		m.Post("/{id}/resolve", h.Motion.Resolve)
-		m.Post("/{id}/status", h.Motion.UpdateStatus)
-		m.Post("/{id}/delete", h.Motion.Delete)
+		m.Post("/create", middleware.RateLimit(deps.Limiter, "motion_create", 10, time.Minute), h.Ops.Motion.Create)
+		m.Post("/list", h.Ops.Motion.List)
+		m.Get("/{id}", h.Ops.Motion.Get)
+		m.Post("/{id}/vote", middleware.RateLimit(deps.Limiter, "motion_vote", 30, time.Minute), h.Ops.Motion.Vote)
+		m.Post("/{id}/resolve", h.Ops.Motion.Resolve)
+		m.Post("/{id}/status", h.Ops.Motion.UpdateStatus)
+		m.Post("/{id}/delete", h.Ops.Motion.Delete)
 	})
 }
