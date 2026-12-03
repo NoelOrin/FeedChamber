@@ -17,7 +17,8 @@
 
 1. 加载 Config
 2. 创建 DB Store (SQL)
-3. AutoMigrate（注册所有模型）
+3. AutoMigrate（注册所有模型；2026-12-03 新增 `OAuthGrant`——OAuth 2.0 Provider 的
+   (user, client) 授权记忆，缺表时 authorize 查 grant 会 500）
 4. `migrateTrustData` + `migrateSpaceVisibility`（存量库：`trust_level` 字符串 → 数值、`total_points` → `total_xp`、`auth_required` → `visibility`；删除死列 `users.reputation` / `spaces.post_count`。必须早于任何读取 `users` 的种子步骤）
 5. Seed 种子数据（角色/权限/管理员/设置/元标记）；`seedTrustDefaults` / `seedGateDefaults` 只在对应配置表为空时写入
 6. 构造 PermissionService + SettingService + BannedService + SpaceService
