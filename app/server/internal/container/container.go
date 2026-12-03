@@ -354,7 +354,7 @@ func New(d Deps) *Container {
 		// superviseLoop 的退避重启（父进程不退出），只适合开发期。
 		Watch: d.Config.PluginWatch,
 		// APIDepsFor 把真实 service 适配成宿主 API 的七个接缝。漏了这一项，
-		// StartPlugin 里的 RegisterAPIs 永不执行，9 个 api.* 方法全是空壳。
+		// StartPlugin 里的 RegisterAPIs 永不执行，10 个 api.* 方法全是空壳。
 		APIDepsFor: func(pluginID string, caps plugin.CapabilitySet) plugin.APIDeps {
 			return newPluginAPIDeps(c, pluginID, caps)
 		},

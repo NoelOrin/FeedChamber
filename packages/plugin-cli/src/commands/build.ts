@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { validateManifest } from '../contract';
 
 const exec = promisify(execFile);
 
@@ -15,6 +16,9 @@ export interface BuildOptions {
  * 只打 `plugin.json` + 入口 + 源码目录，**排除** `node_modules` 与测试文件：
  * 依赖由站点在安装时按 package.json 自行安装（安装流程有超时与清理窗口），
  * 把 node_modules 塞进包里会让产物随依赖膨胀，且与站点的依赖树冲突。
+ *
+ * 打包前按契约全量校验 manifest：一个必然被站点拒收的包不该在本地被打出来。
+ * 此前只检查 name/version/entry 存在，连 protocol_version 都不看。
  */
 export async function buildPlugin({ dir }: BuildOptions): Promise<void> {
 	const manifestPath = join(dir, 'plugin.json');
@@ -25,13 +29,25 @@ export async function buildPlugin({ dir }: BuildOptions): Promise<void> {
 		return;
 	}
 
-	const manifest = JSON.parse(raw) as { name?: string; version?: string; entry?: string };
-	if (!manifest.name || !manifest.version) {
-		console.error('plugin.json 缺少 name 或 version。');
+	let manifestRaw: unknown;
+	try {
+		manifestRaw = JSON.parse(raw);
+	} catch (err) {
+		console.error('plugin.json 不是合法 JSON:', err instanceof Error ? err.message : err);
 		process.exitCode = 1;
 		return;
 	}
 
+	const check = validateManifest(manifestRaw);
+	for (const w of check.warnings) console.warn('警告:', w);
+	if (check.errors.length > 0) {
+		for (const e of check.errors) console.error('错误:', e);
+		console.error('manifest 未通过校验，已中止打包（站点会拒收这样的包）。');
+		process.exitCode = 1;
+		return;
+	}
+
+	const manifest = manifestRaw as { name: string; version: string; entry?: string };
 	const entry = manifest.entry ?? 'index.js';
 	const entryStat = await stat(join(dir, entry)).catch(() => null);
 	if (!entryStat) {

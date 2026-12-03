@@ -56,8 +56,9 @@ const installSchema = z.object({
 });
 type InstallValues = z.infer<typeof installSchema>;
 
-/* 编辑表单：只改声明式元数据。enabled 不进表单，提交时显式带上 editing.enabled，
-   否则后端 `pluginRow.Enabled = input.Enabled` 会把插件静默禁用。 */
+/* 编辑表单：只改声明式元数据。enabled 不进表单也不进请求体——启停的唯一入口是
+   Switch 调 setEnabled，它同时驱动子进程；混进元数据表单会出现「库里已禁用、
+   进程还在跑」。 */
 const editSchema = z.object({
 	name: z.string().min(1, '名称不能为空'),
 	version: z.string().optional(),
@@ -84,16 +85,28 @@ const SOURCE_STATUS: Record<PluginSourceStatus, { label: string; variant: 'warni
 	rejected: { label: '已拒绝', variant: 'destructive' },
 };
 
+/* 运行状态只表达「现在是什么样」；「应该是什么样」是 Plugin.enabled。
+   没有 starting 这一档：进程拉起是同步的，中间态没有观察窗口。 */
 const INSTALL_STATUS: Record<
 	PluginInstallStatus,
 	{ label: string; variant: 'info' | 'warning' | 'success' | 'destructive' | 'outline' }
 > = {
 	installed: { label: '已安装', variant: 'info' },
-	starting: { label: '启动中', variant: 'warning' },
 	running: { label: '运行中', variant: 'success' },
 	crashed: { label: '已崩溃', variant: 'destructive' },
 	stopped: { label: '已停止', variant: 'outline' },
 };
+
+/** 后端把 hooks / capabilities 存成 JSON 数组字符串，列表里要展示就得先解。 */
+function parseStringList(raw: string | undefined): string[] {
+	if (!raw) return [];
+	try {
+		const v: unknown = JSON.parse(raw);
+		return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+	} catch {
+		return [];
+	}
+}
 
 type ModalMode = 'install' | 'edit' | null;
 
@@ -165,9 +178,13 @@ export default function Plugins() {
 		queryKey: qk.admin.plugins.sources,
 		queryFn: async () => (await pluginService.listSources()) ?? [],
 	});
+	/* 运行状态是**由进程侧驱动**的：插件崩溃/被 supervisor 重启时库里会变，
+	   但前端没有任何写操作可触发失效。没有轮询的话，状态列会一直停在打开页面
+	   时的那一帧，管理员只能靠手动刷新才能看到「已崩溃」。 */
 	const installsQuery = useQuery({
 		queryKey: qk.admin.plugins.installs,
 		queryFn: async () => (await pluginService.listInstalls()) ?? [],
+		refetchInterval: 15_000,
 	});
 	/* 版本历史按需取数：弹窗关闭时不发请求（enabled 门控）。 */
 	const versionsQuery = useQuery({
@@ -279,8 +296,8 @@ export default function Plugins() {
 			if (!editing) return;
 			setSaving(true);
 			try {
-				// enabled 必须显式带上：省略会被后端按零值 false 覆盖，静默禁用插件。
-				await pluginService.update(editing.id, { ...values, enabled: editing.enabled });
+				// 只提交元数据：enabled 由 Switch 单独驱动进程，不在这条路径上。
+				await pluginService.update(editing.id, values);
 				toast.success('已保存');
 				setModal(null);
 				await invalidate();
@@ -365,6 +382,23 @@ export default function Plugins() {
 			{ accessorKey: 'version', header: '版本', size: 90 },
 			{ accessorKey: 'author', header: '作者', size: 120 },
 			{
+				// 能力与钩子是管理员批准过的东西，装完之后必须还能查到——
+				// 此前它们只在安装前的预览里出现，装完就消失。
+				id: 'grants',
+				header: '能力 / 钩子',
+				size: 220,
+				cell: ({ row }) => {
+					const caps = parseStringList(row.original.capabilities);
+					const hooks = parseStringList(row.original.hooks);
+					return (
+						<div className="flex flex-col gap-1">
+							<MetaRow label="能力" values={caps} />
+							<MetaRow label="钩子" values={hooks} />
+						</div>
+					);
+				},
+			},
+			{
 				id: 'runtime',
 				header: '运行状态',
 				size: 200,
@@ -415,7 +449,7 @@ export default function Plugins() {
 							onClick={() =>
 								confirm({
 									title: '卸载该插件？',
-									description: '将停止插件子进程，并移除插件配置与安装记录（两张表），不可恢复。',
+									description: '将停止插件子进程，删除插件配置、安装记录与版本历史，并清理磁盘上的插件目录，不可恢复。',
 									danger: true,
 									confirmText: '卸载',
 									onConfirm: () => handleUninstall(row.original.id),

@@ -103,8 +103,8 @@
 ## 9. 文档
 
 - [x] `docs/design/extension-points.md`：改写原则（从「不支持插件」到「支持子进程钩子插件」）
-- [ ] 新增 `docs/design/plugin-hooks.md`：钩子清单、IPC 协议、生命周期
-- [ ] 新增 `docs/design/plugin-security.md`：同机风险、npm 供应链、站长须知
+- [x] 新增 `docs/design/plugin-hooks.md`：钩子清单、IPC 协议、生命周期（2026-12-03，内容由 `plugin-contract` 派生）
+- [x] 新增 `docs/design/plugin-security.md`：同机风险、npm 供应链、站长须知（2026-12-03）
 - [x] `app/server/internal/plugin/AGENTS.md`
 - [x] `app/web/components/slot/AGENTS.md`
 - [x] `packages/plugin-cli/AGENTS.md`
@@ -117,7 +117,7 @@
 - [x] `cd app/server && go build ./... && go test -race ./...`
 - [ ] `pnpm check && pnpm build`
 - [ ] `bash feedchamber_test.sh -all`
-- [ ] 端到端：装一个示例插件 → 发帖 → 插件收到 `post.created` → 调宿主 API 写插槽 → 前台侧边栏显示
+- [ ] 端到端：装一个示例插件 → 发帖 → 插件收到 `post.created` → 调宿主 API 写插槽 → 前台侧边栏显示（示例插件已就位，待真实站点验收）
 - [ ] 故障演练：`kill -9` 插件进程 → 宿主不受影响 → 自动重启 → 状态恢复
 
 ## 11. 后台管理闭环与分发（2026-11-05 追加，已完成）
@@ -140,8 +140,9 @@
 - [ ] 包签名验签（proposal 为 SHOULD）
 - [ ] 插件市场 / 一键安装（Non-goal，刻意不做）
 - [ ] 同系统用户强制隔离（Non-goal，仅 env 白名单为可执行防线）
-- [ ] `docs/design/plugin-hooks.md` / `plugin-security.md` 两份设计文档
-- [ ] 仓库内示例插件 + 端到端「装插件→发帖→收到钩子→写插槽」验收
+- [x] `docs/design/plugin-hooks.md` / `plugin-security.md` 两份设计文档（2026-12-03）
+- [x] 仓库内示例插件（`examples/plugins/hello-slot/`，覆盖 钩子 → 宿主 API → KV → 插槽 四条链路）
+- [ ] 端到端验收：在真实站点装一次 `hello-slot` → 发帖 → 确认钩子触发、标签写入、插槽出现在侧边栏（需要一套运行中的后端 + NATS，尚未执行）
 - [ ] `kill -9` 故障演练验收
 - [ ] `pnpm check && pnpm build` 全仓门禁（web 侧存在与本次无关的 `nav.tsx` import 顺序既有失败）
 - [ ] `bash feedchamber_test.sh -all` 全量 API 测试

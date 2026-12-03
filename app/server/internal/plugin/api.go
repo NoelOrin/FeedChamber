@@ -18,9 +18,7 @@ import (
 // 与 apiSpecs 共同钉住）——一个没有任何 API 使用的能力，等于在安装确认页向
 // 管理员展示一条它其实用不上的权限。
 const (
-	CapPostsRead     = "posts:read"
 	CapPostsWrite    = "posts:write"
-	CapCommentsRead  = "comments:read"
 	CapCommentsWrite = "comments:write"
 	CapUsersRead     = "users:read"
 	CapNotifySend    = "notifications:send"
@@ -34,9 +32,7 @@ const (
 // 新增能力必须同时出现在这里与某个 apiSpec 的 cap 字段上：只加在这里而不被
 // 任何 API 使用，管理员会在安装确认页看到一条无效权限。
 var knownCapabilities = map[string]struct{}{
-	CapPostsRead:     {},
 	CapPostsWrite:    {},
-	CapCommentsRead:  {},
 	CapCommentsWrite: {},
 	CapUsersRead:     {},
 	CapNotifySend:    {},
@@ -47,26 +43,14 @@ var knownCapabilities = map[string]struct{}{
 
 // capabilityWithoutAPI 是「已声明但暂时没有 API 使用」的能力。
 //
-// 存在本身就是缺陷：管理员在装机确认页批准它时，批准的是一条不存在的能力，
-// 插件拿不到任何对应 API。此表只允许变短——新增条目必须同时修改
-// TestCapabilityWithoutAPIListIsAccurate 里的 key-set 断言，从而进入 review 视野。
+// 它现在是**空表**，并且应当一直空着：此前 posts:read / comments:read 挂在
+// 这里，结果是管理员在安装确认页批准了两条根本不存在的权限（§5.3 待裁定项
+// 已于 2026-12-03 删除——它们从未有过宿主 API，留着只让能力清单说谎）。
 //
-// 两个方向的约束来自**两条不同的测试**，别指望一条兜住全部：
-//   - TestEveryCapabilityUsedByAnAPI：每个「已知但无人使用」的能力必须在这里，
-//     否则变红。它管的是**漏登记**（某个空能力忘了写进白名单）。
-//   - TestCapabilityWithoutAPIListIsAccurate 的 key-set 断言：这里不许**多**出条目，
-//     否则变红。它管的是**白名单扩张**——这一半只能靠钉住 key 集合的上界，
-//     因为「新增一个能力 + 把它写进白名单」在语义上与存量两条无法区分。
-//
-// 钉的是 key 集合而非整张 map：**缩短**（按 §5.3 删除某条能力，或给它接上真实
-// API）只改本表即可，不必再动测试；**增长**则必须显式改断言。
-//
-// 待裁定：删除（会让已声明它的存量插件重装失败）还是接上真实 API（新能力）。
-// 见 docs/superpowers/specs/2026-11-06-plugin-capability-config-design.md §5.3。
-var capabilityWithoutAPI = map[string]string{
-	CapPostsRead:    "从未有过宿主 API；待裁定（§5.3）",
-	CapCommentsRead: "从未有过宿主 API；待裁定（§5.3）",
-}
+// 新增条目必须同时改 TestCapabilityWithoutAPIListIsAccurate 的 key-set 断言，
+// 从而强制进入 review。`TestEveryCapabilityUsedByAnAPI` 负责反方向：每个已知
+// 能力都必须被至少一个 apiSpec 使用。
+var capabilityWithoutAPI = map[string]string{}
 
 // KnownCapabilities 返回全部合法 capability（**已排序**，供 manifest 校验与后台展示）。
 //
@@ -329,7 +313,7 @@ var apiSpecs = []apiSpec{
 		},
 	},
 	{
-		method: "api.posts.getLevel",
+		method: "api.users.getLevel",
 		cap:    CapUsersRead,
 		params: []Field{
 			{Name: "user_id", Type: FieldString, Required: true, Desc: "用户 ID"},

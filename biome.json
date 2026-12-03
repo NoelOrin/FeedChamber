@@ -27,6 +27,7 @@
 			"!!**/tmp",
 			"!!**/.turbo",
 			"!!openapi.json",
+			"!!packages/plugin-cli/contract.json",
 			"!!app/server/docs",
 			"!!deploy/grafana/dashboards",
 			"!!patches",

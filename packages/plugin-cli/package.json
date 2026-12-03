@@ -9,16 +9,19 @@
 	},
 	"main": "./dist/index.js",
 	"files": [
-		"dist"
+		"dist",
+		"contract.json"
 	],
 	"scripts": {
 		"build": "tsup",
 		"dev": "tsup --watch",
 		"lint": "biome lint ./src",
-		"check": "biome check ./src"
+		"check": "biome check ./src",
+		"test": "vitest run"
 	},
 	"devDependencies": {
 		"tsup": "^8.4.0",
-		"typescript": "~5.9.3"
+		"typescript": "~5.9.3",
+		"vitest": "^4.1.8"
 	}
 }

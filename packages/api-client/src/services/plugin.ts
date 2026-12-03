@@ -1,4 +1,4 @@
-import { post } from '../client';
+import { post, postLongRunning } from '../client';
 
 /** 插件来源审批状态。未审批 / 已拒绝的来源不可安装。 */
 export type PluginSourceStatus = 'pending' | 'approved' | 'rejected';
@@ -25,8 +25,14 @@ export type PluginSourceInput = {
 	url: string;
 };
 
-/** 插件运行时状态机（宿主重启只恢复 running）。 */
-export type PluginInstallStatus = 'installed' | 'starting' | 'running' | 'crashed' | 'stopped';
+/**
+ * 插件运行时状态（只回答「现在是什么样」）。
+ *
+ * 「应该是什么样」是 `Plugin.enabled`，两者分开：停用后被强杀的插件状态是
+ * `crashed` 但 enabled=false，重启时不会被拉起。没有 `starting` 这一档——
+ * 进程拉起是同步的，中间态没有观察窗口。
+ */
+export type PluginInstallStatus = 'installed' | 'running' | 'crashed' | 'stopped';
 
 /** 一次安装的运行时记录（POST /admin/plugins/installs/list）。 */
 export type PluginInstall = {
@@ -104,8 +110,9 @@ export type PluginVersion = {
 /**
  * 更新入参（POST /admin/plugins/{id}/update）。
  *
- * `enabled` 必须显式传入：后端对零值 false 不做区分（`pluginRow.Enabled = input.Enabled`），
- * 省略会把插件静默禁用。编辑表单务必带上 `editing.enabled`。
+ * **不含 `enabled`**：元数据编辑与启停解耦，启停唯一入口是 `setEnabled`。
+ * 后端 `UpdateAs` 刻意不写这一列——让元数据表单能顺手改启用状态，
+ * 会出现「库里已禁用、进程还在跑」，而漏传字段的客户端还会用零值把插件静默禁用。
  */
 export type PluginUpdateInput = {
 	name?: string;
@@ -114,7 +121,6 @@ export type PluginUpdateInput = {
 	description?: string;
 	homepage?: string;
 	settings?: string;
-	enabled: boolean;
 };
 
 /** 插件登记记录（POST /admin/plugins/list）。v2 起插件是 Node 子进程。 */
@@ -153,20 +159,30 @@ export const pluginService = {
 	rejectSource(id: string) {
 		return post<null>(`/admin/plugins/sources/${id}/reject`, {});
 	},
+	/**
+	 * 安装 / 升级。
+	 *
+	 * 走 `postLongRunning`：后端同步执行 git clone + npm install（各 120s 上限），
+	 * 默认 3s 预算会让前端必然先报超时，而后端其实还在装。
+	 */
 	install(body: PluginInstallInput) {
-		return post<PluginInstall>('/admin/plugins/install', body);
+		return postLongRunning<PluginInstall>('/admin/plugins/install', body);
 	},
-	/** 安装前预览：只读派生信息，不落库、不起进程。 */
+	/**
+	 * 安装前预览：只读派生信息，不落库、不起进程。
+	 *
+	 * 同样会临时拉一次代码读 package.json，因此也是长任务。
+	 */
 	preview(input: PluginInstallInput) {
-		return post<PluginPreview>('/admin/plugins/preview', input);
+		return postLongRunning<PluginPreview>('/admin/plugins/preview', input);
 	},
 	/** 版本历史（最新在前）。 */
 	listVersions(pluginId: string) {
 		return post<PluginVersion[]>('/admin/plugins/versions/list', { plugin_id: pluginId });
 	},
-	/** 回滚：停进程 → 重新拉取代码 → 起进程，并落一条 rollback 历史。 */
+	/** 回滚：停进程 → 重新拉取代码 → 起进程，并落一条 rollback 历史。同样是长任务。 */
 	rollback(id: string, versionId: string) {
-		return post<null>(`/admin/plugins/${id}/rollback`, { version_id: versionId });
+		return postLongRunning<null>(`/admin/plugins/${id}/rollback`, { version_id: versionId });
 	},
 	uninstall(id: string) {
 		return post<null>(`/admin/plugins/${id}/uninstall`, {});
@@ -175,7 +191,7 @@ export const pluginService = {
 		return post<PluginInstall[]>('/admin/plugins/installs/list', {});
 	},
 	update(id: string, body: PluginUpdateInput) {
-		return post<null>(`/admin/plugins/${id}/update`, { ...body, id, enabled: body.enabled });
+		return post<null>(`/admin/plugins/${id}/update`, { ...body, id });
 	},
 	setEnabled(id: string, enabled: boolean) {
 		return post<null>(`/admin/plugins/${id}/status`, { enabled });

@@ -35,9 +35,17 @@ func (r *sqlPluginInstallRepo) Update(ctx context.Context, in *model.PluginInsta
 	return nil
 }
 
+// GetByPluginID 未命中时返回 (nil, ErrNotFound)。
+//
+// 返回 nil 而不是「零值指针 + 错误」是刻意统一的：调用方按 err == nil
+// 判定存在时，一个非 nil 的零值指针会被误当成「有旧记录」——升级回滚
+// 路径曾因此把首次安装的失败走成「恢复旧记录」。
 func (r *sqlPluginInstallRepo) GetByPluginID(ctx context.Context, pluginID string) (*model.PluginInstall, error) {
 	var in model.PluginInstall
-	return &in, WrapDBErr(r.db.DB().WithContext(ctx).First(&in, "plugin_id = ?", pluginID).Error)
+	if err := r.db.DB().WithContext(ctx).First(&in, "plugin_id = ?", pluginID).Error; err != nil {
+		return nil, WrapDBErr(err)
+	}
+	return &in, nil
 }
 
 func (r *sqlPluginInstallRepo) List(ctx context.Context) ([]model.PluginInstall, error) {

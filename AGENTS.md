@@ -537,7 +537,7 @@ open http://localhost:8080/swagger/
 
 <!-- 由 `node scripts/check-agents-docs.mjs --write-index` 生成，请勿手改。 -->
 
-共 46 个模块文档。改动某模块的代码时，必须在同一次变更内更新它的 AGENTS.md（CI 会阻断）。
+共 47 个模块文档。改动某模块的代码时，必须在同一次变更内更新它的 AGENTS.md（CI 会阻断）。
 
 | 模块目录 | 文档 | 标题 |
 |----------|------|------|
@@ -577,6 +577,7 @@ open http://localhost:8080/swagger/
 | `app/web/lib/auth/` | [AGENTS.md](app/web/lib/auth/AGENTS.md) | Web Auth（`lib/auth/`） |
 | `deploy/` | [AGENTS.md](deploy/AGENTS.md) | 部署编排（`deploy/`） |
 | `docs/` | [AGENTS.md](docs/AGENTS.md) | 文档目录（`docs/`） |
+| `examples/` | [AGENTS.md](examples/AGENTS.md) | 示例插件（`examples/plugins/`） |
 | `openspec/` | [AGENTS.md](openspec/AGENTS.md) | OpenSpec（`openspec/`） |
 | `packages/` | [AGENTS.md](packages/AGENTS.md) | Packages 前端共享包 |
 | `packages/api-client/` | [AGENTS.md](packages/api-client/AGENTS.md) | API Client 前端 API 共享包 |

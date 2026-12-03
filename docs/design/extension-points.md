@@ -6,6 +6,15 @@
 - **事件驱动解耦**：业务 Service 只 `Publish` 事件；通知 / Webhook / 徽章等订阅者自行处理。
 - **插件走受控子进程**：`internal/plugin/` 以 Node 子进程 + stdio JSON-RPC 承载第三方插件，按 `plugin.json` 声明的语义钩子与 capability 工作。**不做进程内热加载**（无 `.so` / `plugin.Open` / 脚本沙箱），也不做渲染时同步调用插件；插件代码须经后台来源白名单 + 人工审批后安装，且不得直连数据库（经宿主 API 走 service 层）。
 
+## 插件相关文档
+
+| 文档 | 内容 |
+|------|------|
+| [plugin-hooks.md](plugin-hooks.md) | 面向插件作者：进程形态、钩子清单、能力清单、宿主 API、失败与重启 |
+| [plugin-security.md](plugin-security.md) | 安全边界：什么被真正限制、什么只是约定、部署建议与安装前检查清单 |
+| [examples/plugins/hello-slot](../../examples/plugins/hello-slot/) | 可运行的示例插件（钩子 → 宿主 API → KV → 插槽） |
+| `packages/plugin-cli/contract.json` | 机器可读契约（由 `go run main.go plugin-contract` 生成，CLI 与文档都从它派生） |
+
 ## 事件目录
 
 常量定义：`app/server/internal/pkg/eventbus/eventbus.go` (含 events.go 别名)

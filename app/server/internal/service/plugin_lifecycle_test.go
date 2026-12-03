@@ -3,6 +3,8 @@ package service_test
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"feedchamber/internal/db"
@@ -21,25 +23,35 @@ import (
 // 计数器把「有没有真的调用宿主」变成可断言的行为。
 
 // fakePluginRuntime 只实现 PluginRuntime 的窄接口，不拉起任何真实进程。
+//
+// managed 与 running 刻意分开：真实宿主在「崩溃后退避等待重启」这段窗口里
+// 就是 running=false、managed=true，而两个 P0 缺陷（卸载后进程复活、
+// 启用时撞「已在运行」）都只在这个窗口出现。用一个 bool 表示两种语义的
+// 假实现无法复现它们。
 type fakePluginRuntime struct {
 	started   []string
 	stopped   []string
 	running   map[string]bool
+	managed   map[string]bool
+	startDirs []string
 	failStart error
 }
 
-func (f *fakePluginRuntime) StartPlugin(id string, _ *plugin.Manifest, _ plugin.CapabilitySet) error {
+func (f *fakePluginRuntime) StartPlugin(id, dir string, _ *plugin.Manifest, _ plugin.CapabilitySet) error {
 	if f.failStart != nil {
 		return f.failStart
 	}
 	if f.running == nil {
 		f.running = map[string]bool{}
+		f.managed = map[string]bool{}
 	}
-	if f.running[id] {
+	if f.managed[id] {
 		return errors.New("plugin: " + id + " 已在运行")
 	}
 	f.started = append(f.started, id)
+	f.startDirs = append(f.startDirs, dir)
 	f.running[id] = true
+	f.managed[id] = true
 	return nil
 }
 
@@ -47,13 +59,28 @@ func (f *fakePluginRuntime) StopPlugin(id string) error {
 	f.stopped = append(f.stopped, id)
 	if f.running == nil {
 		f.running = map[string]bool{}
+		f.managed = map[string]bool{}
 	}
 	f.running[id] = false
+	f.managed[id] = false
 	return nil
 }
 
 func (f *fakePluginRuntime) Running(id string) bool {
 	return f.running[id]
+}
+
+func (f *fakePluginRuntime) Managed(id string) bool {
+	return f.managed[id]
+}
+
+// crash 模拟「进程崩了、supervisor 仍在退避重启」的窗口：running 变 false，
+// managed 保持 true。宿主此时既不能 Start（会撞占位）也不该被当成已停止。
+func (f *fakePluginRuntime) crash(id string) {
+	if f.running == nil {
+		return
+	}
+	f.running[id] = false
 }
 
 // managedPlugin 铺好一条已审批来源 + 已登记插件，返回 service、fake runtime 与 db.Store。
@@ -319,4 +346,201 @@ func TestPreviewRejectsUnapprovedSource(t *testing.T) {
 		PluginID: "previewme", SourceID: src.ID, Manifest: validManifestJSON,
 	})
 	require.Error(t, err)
+}
+
+// ── 2026-12-03 一致性修复的回归网 ──────────────────────────────
+
+// 卸载必须清掉磁盘目录：Fetch 对非空目录一律拒绝，不清的话同一 ID 的插件
+// 从此再也装不回来（症状是「卸载后重装报『目录非空』」）。
+func TestUninstallRemovesPluginDir(t *testing.T) {
+	svc, _, store := managedPlugin(t)
+	ctx := context.Background()
+
+	var inst model.PluginInstall
+	require.NoError(t, store.SQL().DB().Where("plugin_id = ?", "analytics").First(&inst).Error)
+	require.NoError(t, os.MkdirAll(inst.Dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(inst.Dir, "index.js"), []byte("// x"), 0o644))
+
+	require.NoError(t, svc.Uninstall(ctx, "analytics"))
+
+	_, err := os.Stat(inst.Dir)
+	require.True(t, os.IsNotExist(err), "卸载必须删掉插件代码目录，否则同 ID 再也装不回来")
+}
+
+// 卸载必须清掉版本历史，否则历史里留着已卸载插件的 manifest，
+// 回滚还能把它「复活」成一个没有安装记录的幽灵。
+func TestUninstallClearsVersionHistory(t *testing.T) {
+	svc, _, store := managedPlugin(t)
+	ctx := context.Background()
+
+	var before []model.PluginVersion
+	require.NoError(t, store.SQL().DB().Where("plugin_id = ?", "analytics").Find(&before).Error)
+	require.NotEmpty(t, before, "安装应当落一条版本历史")
+
+	require.NoError(t, svc.Uninstall(ctx, "analytics"))
+
+	var after []model.PluginVersion
+	require.NoError(t, store.SQL().DB().Where("plugin_id = ?", "analytics").Find(&after).Error)
+	require.Empty(t, after, "卸载必须清掉版本历史")
+}
+
+// 升级失败必须**保留**旧安装记录，而不是删掉。
+//
+// 旧实现的失败路径无条件 s.installs.Delete(...)，结果是「旧进程已停、安装记录
+// 消失、plugins 行留着新 manifest」——三份状态互相矛盾且无法从后台自愈。
+func TestUpgradeFailureKeepsPreviousInstall(t *testing.T) {
+	svc, rt, store := managedPlugin(t)
+	ctx := context.Background()
+
+	var before model.PluginInstall
+	require.NoError(t, store.SQL().DB().Where("plugin_id = ?", "analytics").First(&before).Error)
+
+	// 让下一次 StartPlugin 失败（模拟升级时新版本起不来）。
+	rt.failStart = errors.New("node not found")
+
+	_, err := svc.Install(ctx, service.PluginInstallInput{
+		PluginID: "analytics", SourceID: before.SourceID, Manifest: validManifestJSON,
+	})
+	require.Error(t, err)
+
+	var after model.PluginInstall
+	require.NoError(t, store.SQL().DB().Where("plugin_id = ?", "analytics").First(&after).Error,
+		"升级失败必须保留旧安装记录，不能删掉")
+	require.Equal(t, before.ID, after.ID)
+}
+
+// 退避窗口内停用必须真的停掉：此时进程已死（Running=false），但 supervisor
+// 仍在，退避结束会自己拉起来。只看 Running 会漏掉这段窗口。
+func TestSetEnabledStopsDuringBackoffWindow(t *testing.T) {
+	svc, rt, _ := managedPlugin(t)
+	ctx := context.Background()
+
+	rt.crash("analytics")
+	require.False(t, rt.Running("analytics"))
+	require.True(t, rt.Managed("analytics"), "崩溃后退避窗口：进程死了但宿主仍托管")
+
+	require.NoError(t, svc.SetEnabled(ctx, "analytics", false))
+	require.Equal(t, []string{"analytics"}, rt.stopped, "退避窗口内停用也必须 StopPlugin")
+	require.False(t, rt.Managed("analytics"), "StopPlugin 必须摘掉 supervisor，否则退避结束会复活")
+}
+
+// 退避窗口内卸载同理：不能留下「卸载成功、几秒后插件又回来了」。
+func TestUninstallStopsDuringBackoffWindow(t *testing.T) {
+	svc, rt, _ := managedPlugin(t)
+	ctx := context.Background()
+
+	rt.crash("analytics")
+	require.NoError(t, svc.Uninstall(ctx, "analytics"))
+	require.Equal(t, []string{"analytics"}, rt.stopped, "退避窗口内卸载也必须 StopPlugin")
+}
+
+// 退避窗口内启用不该再 Start：宿主仍在托管，StartPlugin 会撞上占位检查
+// 返回一个管理员无法自愈的错误。
+func TestSetEnabledSkipsStartWhenAlreadyManaged(t *testing.T) {
+	svc, rt, _ := managedPlugin(t)
+	ctx := context.Background()
+
+	rt.crash("analytics")
+	require.NoError(t, svc.SetEnabled(ctx, "analytics", true))
+	require.Equal(t, []string{"analytics"}, rt.started,
+		"已在托管中（退避等待重启）时不该重复 StartPlugin")
+}
+
+// 停用后即使安装记录还停在 running，重启恢复也不得拉起它。
+// enabled 是管理员意图的唯一真相。
+func TestListResumableSkipsDisabledPlugins(t *testing.T) {
+	svc, _, store := managedPlugin(t)
+	ctx := context.Background()
+
+	items, err := svc.ListResumable(ctx)
+	require.NoError(t, err)
+	require.Len(t, items, 1, "启用的 running 插件应当可恢复")
+
+	require.NoError(t, svc.SetEnabled(ctx, "analytics", false))
+	// 把状态手工改回 running，模拟「停用后进程被强杀、状态没来得及落 stopped」。
+	require.NoError(t, store.SQL().DB().Model(&model.PluginInstall{}).
+		Where("plugin_id = ?", "analytics").Update("status", model.PluginStatusRunning).Error)
+
+	items, err = svc.ListResumable(ctx)
+	require.NoError(t, err)
+	require.Empty(t, items, "enabled=false 的插件不得被恢复，哪怕状态列还写着 running")
+}
+
+// 来源地址在**登记时**就要校验形态：留到安装才报错会让管理员审批一条
+// 看上去正常、实际永远装不上的地址。
+func TestCreateSourceRejectsInvalidURL(t *testing.T) {
+	svc, _ := newPluginTestSvc(t)
+	ctx := context.Background()
+
+	for _, u := range []string{"file:///etc/passwd", "--upload-pack=touch /tmp/x", "not a url"} {
+		_, err := svc.CreateSource(ctx, "bad", "git", u, "admin")
+		require.Error(t, err, "来源地址 %q 必须在登记时被拒", u)
+	}
+	_, err := svc.CreateSource(ctx, "ok", "git", "https://example.com/x.git", "admin")
+	require.NoError(t, err)
+}
+
+// 已拒绝的来源不能一键改成已批准：那会抹掉「谁在什么时候否决过这个地址」。
+func TestRejectedSourceCannotBeApprovedDirectly(t *testing.T) {
+	svc, _ := newPluginTestSvc(t)
+	ctx := context.Background()
+
+	src, err := svc.CreateSource(ctx, "x", "git", "https://example.com/x.git", "admin")
+	require.NoError(t, err)
+	require.NoError(t, svc.RejectSource(ctx, src.ID, "admin2"))
+
+	err = svc.ApproveSource(ctx, src.ID, "admin2")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "重新登记")
+}
+
+// 状态迁移表：合法迁移通过，非法迁移必须被识别。
+func TestPluginStatusTransitionTable(t *testing.T) {
+	require.True(t, model.CanTransitionPluginStatus(model.PluginStatusInstalled, model.PluginStatusRunning))
+	require.True(t, model.CanTransitionPluginStatus(model.PluginStatusRunning, model.PluginStatusCrashed))
+	require.True(t, model.CanTransitionPluginStatus(model.PluginStatusCrashed, model.PluginStatusRunning))
+	require.True(t, model.CanTransitionPluginStatus(model.PluginStatusRunning, model.PluginStatusRunning),
+		"自迁移必须合法：崩溃回调可能对同一次崩溃触发多次")
+	require.False(t, model.CanTransitionPluginStatus(model.PluginStatusStopped, model.PluginStatusCrashed),
+		"已停止的插件不会崩溃——这条迁移只可能是状态漂移")
+	require.True(t, model.CanTransitionPluginStatus("", model.PluginStatusRunning), "首次写入合法")
+}
+
+// 装进来的插件必须能查到「批准过哪些能力」，装完就查不到等于批准完就失忆。
+func TestInstallPersistsCapabilitySnapshot(t *testing.T) {
+	_, _, store := managedPlugin(t)
+
+	var row model.Plugin
+	require.NoError(t, store.SQL().DB().Where("id = ?", "analytics").First(&row).Error)
+	require.JSONEq(t, `["posts:write"]`, row.Capabilities)
+
+	var inst model.PluginInstall
+	require.NoError(t, store.SQL().DB().Where("plugin_id = ?", "analytics").First(&inst).Error)
+	require.JSONEq(t, `["posts:write"]`, inst.Caps)
+}
+
+// 升级失败时 plugins 行也必须回滚到旧 manifest。
+//
+// 只恢复安装记录不够：plugins 行在失败前已被写成新 manifest，磁盘是旧代码，
+// 于是「库里声明 X、实际跑 Y」——重启恢复会按新 manifest 拉起旧代码。
+func TestUpgradeFailureRestoresPluginRow(t *testing.T) {
+	svc, rt, store := managedPlugin(t)
+	ctx := context.Background()
+
+	var before model.Plugin
+	require.NoError(t, store.SQL().DB().Where("id = ?", "analytics").First(&before).Error)
+
+	// 一份与首装不同的 manifest（版本号不同），模拟真正的升级。
+	const upgraded = `{"name":"hello","version":"2.0.0","protocol_version":"1",
+		"hooks":["post.created"],"capabilities":["posts:write"]}`
+	rt.failStart = errors.New("node not found")
+	_, err := svc.Install(ctx, service.PluginInstallInput{
+		PluginID: "analytics", SourceID: before.SourceID, Manifest: upgraded,
+	})
+	require.Error(t, err)
+
+	var after model.Plugin
+	require.NoError(t, store.SQL().DB().Where("id = ?", "analytics").First(&after).Error)
+	require.Equal(t, before.Version, after.Version, "升级失败必须把版本回滚到旧值")
+	require.Equal(t, before.Manifest, after.Manifest, "升级失败必须把 manifest 回滚到旧值")
 }

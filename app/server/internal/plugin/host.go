@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -32,8 +31,11 @@ type Host struct {
 
 // HostOptions 是 Host 的装配输入。
 type HostOptions struct {
-	// PluginRoot 是插件代码根目录（如 ./plugins）。每个插件在
-	// <PluginRoot>/<pluginID>/ 下。
+	// PluginRoot 是插件代码根目录（如 ./plugins）。
+	//
+	// 它**不参与**启动：每个插件的实际目录由 StartPlugin 的 dir 参数给出，
+	// 取自安装记录 plugin_installs.dir。宿主自己再拼一遍 <root>/<pluginID>
+	// 会让「显式 dir 安装」的插件在运行期指向另一个目录。
 	PluginRoot string
 	// NodePath 是 node 可执行文件路径，空则用 PATH 里的 node。
 	NodePath string
@@ -69,7 +71,7 @@ func NewHostWithOptions(opts HostOptions) *Host {
 // HasAPIDeps 报告宿主是否已接上真实 service 适配。
 //
 // 这不是给运行时用的，而是给 composition root 的装配断言用：
-// StartPlugin 里 `if APIDepsFor != nil` 一旦漏接线，9 个 api.* 方法全是
+// StartPlugin 里 `if APIDepsFor != nil` 一旦漏接线，10 个 api.* 方法全是
 // 空壳，症状是「插件显示 running 但一调宿主 API 就 not wired」，且不会
 // 让任何现有测试变红。
 func (h *Host) HasAPIDeps() bool {
@@ -78,14 +80,21 @@ func (h *Host) HasAPIDeps() bool {
 
 // StartPlugin 拉起一个插件并注册它的钩子。
 //
+// dir 是插件代码在磁盘上的目录（安装记录里的 Dir）。它必须由调用方给出、
+// 与安装时落盘的目录是同一个值：宿主若自己按 PluginRoot 拼一遍，
+// 「显式 dir 安装」的插件在运行期会被指向另一个（可能不存在的）目录。
+//
 // 重复启动同一插件返回错误而不是静默覆盖：静默覆盖会让旧进程变成
 // 无人回收的孤儿，而它的 Conn 还挂在 dispatcher 里。
-func (h *Host) StartPlugin(ctx context.Context, pluginID string, m *Manifest, caps CapabilitySet) error {
+func (h *Host) StartPlugin(ctx context.Context, pluginID, dir string, m *Manifest, caps CapabilitySet) error {
 	if m == nil {
 		return fmt.Errorf("plugin: %s 的 manifest 为空", pluginID)
 	}
 	if pluginID == "" {
 		return fmt.Errorf("plugin: 插件 ID 不能为空")
+	}
+	if dir == "" {
+		return fmt.Errorf("plugin: %s 的插件目录为空", pluginID)
 	}
 
 	h.mu.Lock()
@@ -107,7 +116,7 @@ func (h *Host) StartPlugin(ctx context.Context, pluginID string, m *Manifest, ca
 
 	sup := NewSupervisor(SupervisorOptions{
 		NodePath:    h.opts.NodePath,
-		PluginDir:   filepath.Join(h.opts.PluginRoot, pluginID),
+		PluginDir:   dir,
 		Entry:       m.Entry,
 		MaxRestarts: h.opts.MaxRestarts,
 		Watch:       h.opts.Watch,
@@ -179,12 +188,32 @@ func (h *Host) StopAll() {
 	}
 }
 
-// Running 报告某插件是否在运行。
+// Running 报告某插件的**进程当前是否活着**。
+//
+// 注意它不等于「宿主是否还托管着这个插件」：崩溃后退避重启的那几秒里，
+// 进程已经死了（Running 为 false），但 supervisor 仍在 map 里，退避结束
+// 会自己把新进程拉起来。用 Running 判断「要不要 Stop」会漏掉这段窗口，
+// 症状是卸载成功、进程过几秒又回来了——那类判据必须用 Managed。
 func (h *Host) Running(pluginID string) bool {
 	h.mu.Lock()
 	sup := h.supers[pluginID]
 	h.mu.Unlock()
 	return sup != nil && sup.Running()
+}
+
+// Managed 报告该插件是否仍由宿主托管：已占位（正在启动）、正在运行、
+// 或崩溃后退避等待重启，三者都为 true。
+//
+// 与 Running 的分工是调用方决策的依据：
+//   - 「要不要 StopPlugin」用 Managed —— 停一个退避中的插件必须摘掉它的
+//     supervisor，否则退避结束会重新拉起（Stop 的 stopCh 只有拿到 supervisor 才能关）。
+//   - 「要不要 StartPlugin」也用 Managed —— 退避中的插件已经在 map 里，
+//     再 Start 会撞上「已在运行」的占位检查，返回一个管理员无法自愈的错误。
+func (h *Host) Managed(pluginID string) bool {
+	h.mu.Lock()
+	_, ok := h.supers[pluginID]
+	h.mu.Unlock()
+	return ok
 }
 
 // Invoke 直接调用某个插件的一个方法（不走钩子订阅）。供后台「测试连接」用。

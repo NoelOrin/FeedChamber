@@ -62,6 +62,10 @@ jobs:
       - name: Install swag
         run: go install github.com/swaggo/swag/cmd/swag@v1.16.6
 
+      # make swag 现在同时导出 packages/plugin-cli/contract.json（插件契约由
+      # internal/plugin 的 knownHooks / knownCapabilities / apiSpecs 派生）。
+      # 它同样是提交进仓库的产物：改了能力却忘了导出，fbp init 会生成一份
+      # 装不上的工程，而编译期不会报任何错。
       - name: Check swagger is up to date
         working-directory: app/server
         run: make swag-check
@@ -135,3 +139,9 @@ jobs:
       - name: tsc
         working-directory: app/web
         run: pnpm exec tsc -p tsconfig.check.json
+
+      # 插件契约的消费方（plugin-cli）自己的测试：钩子/能力清单必须与后端
+      # 导出的 contract.json 一致，mock 宿主的 capability 校验必须仍然
+      # fail-closed。放在 typecheck job 里是因为它需要 pnpm 与已构建的包。
+      - name: Plugin contract tests
+        run: pnpm --filter @feedchamber/plugin-cli test

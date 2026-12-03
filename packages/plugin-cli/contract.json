@@ -1,0 +1,271 @@
+{
+	"protocol_version": "1",
+	"hooks": [
+		{
+			"name": "comment.created",
+			"event": "content.created"
+		},
+		{
+			"name": "cron.daily"
+		},
+		{
+			"name": "moderation.decided",
+			"event": "moderation.decided"
+		},
+		{
+			"name": "post.closed",
+			"event": "post.closed"
+		},
+		{
+			"name": "post.created",
+			"event": "post.created"
+		},
+		{
+			"name": "report.created",
+			"event": "report.created"
+		},
+		{
+			"name": "user.followed",
+			"event": "user.followed"
+		},
+		{
+			"name": "user.registered",
+			"event": "user.registered"
+		}
+	],
+	"capabilities": [
+		"comments:write",
+		"kv:read",
+		"kv:write",
+		"notifications:send",
+		"posts:write",
+		"slots:write",
+		"users:read"
+	],
+	"apis": [
+		{
+			"method": "api.posts.setStatus",
+			"capability": "posts:write",
+			"write": true,
+			"schema": {
+				"properties": {
+					"post_id": {
+						"description": "帖子 ID",
+						"type": "string"
+					},
+					"status": {
+						"description": "目标状态",
+						"enum": [
+							"approved",
+							"pending",
+							"rejected",
+							"closed"
+						],
+						"type": "string"
+					}
+				},
+				"required": [
+					"post_id",
+					"status"
+				],
+				"type": "object"
+			}
+		},
+		{
+			"method": "api.posts.addTag",
+			"capability": "posts:write",
+			"write": true,
+			"schema": {
+				"properties": {
+					"post_id": {
+						"description": "帖子 ID",
+						"type": "string"
+					},
+					"tag": {
+						"description": "标签名",
+						"type": "string"
+					}
+				},
+				"required": [
+					"post_id",
+					"tag"
+				],
+				"type": "object"
+			}
+		},
+		{
+			"method": "api.comments.setStatus",
+			"capability": "comments:write",
+			"write": true,
+			"schema": {
+				"properties": {
+					"comment_id": {
+						"description": "评论 ID",
+						"type": "string"
+					},
+					"status": {
+						"description": "目标状态",
+						"enum": [
+							"approved",
+							"pending",
+							"rejected",
+							"closed"
+						],
+						"type": "string"
+					}
+				},
+				"required": [
+					"comment_id",
+					"status"
+				],
+				"type": "object"
+			}
+		},
+		{
+			"method": "api.users.getLevel",
+			"capability": "users:read",
+			"write": false,
+			"schema": {
+				"properties": {
+					"user_id": {
+						"description": "用户 ID",
+						"type": "string"
+					}
+				},
+				"required": [
+					"user_id"
+				],
+				"type": "object"
+			}
+		},
+		{
+			"method": "api.users.getEmail",
+			"capability": "users:read",
+			"write": false,
+			"schema": {
+				"properties": {
+					"user_id": {
+						"description": "用户 ID",
+						"type": "string"
+					}
+				},
+				"required": [
+					"user_id"
+				],
+				"type": "object"
+			}
+		},
+		{
+			"method": "api.notifications.send",
+			"capability": "notifications:send",
+			"write": true,
+			"schema": {
+				"properties": {
+					"body": {
+						"description": "通知正文（原样入库，不 trim）",
+						"type": "string"
+					},
+					"title": {
+						"description": "通知标题",
+						"type": "string"
+					},
+					"user_id": {
+						"description": "收件用户 ID",
+						"type": "string"
+					}
+				},
+				"required": [
+					"user_id",
+					"title",
+					"body"
+				],
+				"type": "object"
+			}
+		},
+		{
+			"method": "api.kv.get",
+			"capability": "kv:read",
+			"write": false,
+			"schema": {
+				"properties": {
+					"key": {
+						"description": "键名（原样传递，自动加 plugin:\u003cid\u003e: 前缀）",
+						"type": "string"
+					}
+				},
+				"required": [
+					"key"
+				],
+				"type": "object"
+			}
+		},
+		{
+			"method": "api.kv.set",
+			"capability": "kv:write",
+			"write": true,
+			"schema": {
+				"properties": {
+					"key": {
+						"description": "键名（原样传递，自动加 plugin:\u003cid\u003e: 前缀）",
+						"type": "string"
+					},
+					"value": {
+						"description": "值（原样存储，允许空串；省略等价于空串）",
+						"type": "string"
+					}
+				},
+				"required": [
+					"key"
+				],
+				"type": "object"
+			}
+		},
+		{
+			"method": "api.slots.set",
+			"capability": "slots:write",
+			"write": true,
+			"schema": {
+				"properties": {
+					"kind": {
+						"description": "槽位类型",
+						"type": "string"
+					},
+					"props": {
+						"description": "任意属性对象，原样透传",
+						"type": "object"
+					},
+					"slot": {
+						"description": "插槽名",
+						"type": "string"
+					},
+					"sort": {
+						"description": "排序值",
+						"type": "integer"
+					}
+				},
+				"required": [
+					"slot",
+					"kind"
+				],
+				"type": "object"
+			}
+		},
+		{
+			"method": "api.slots.delete",
+			"capability": "slots:write",
+			"write": true,
+			"schema": {
+				"properties": {
+					"slot": {
+						"description": "插槽名",
+						"type": "string"
+					}
+				},
+				"required": [
+					"slot"
+				],
+				"type": "object"
+			}
+		}
+	]
+}

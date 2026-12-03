@@ -72,9 +72,14 @@ type ResumablePlugin struct {
 // context.Background()），绝不能把 HTTP 请求的 ctx 透进来——请求一结束
 // 子进程就会被杀掉。
 type PluginRuntime interface {
-	StartPlugin(id string, m *plugin.Manifest, caps plugin.CapabilitySet) error
+	// StartPlugin 的 dir 取自安装记录（plugin_installs.dir），不是宿主按根目录
+	// 重新拼出来的——两处各算一次，显式 dir 安装的插件在运行期就会指向别处。
+	StartPlugin(id, dir string, m *plugin.Manifest, caps plugin.CapabilitySet) error
 	StopPlugin(id string) error
 	Running(id string) bool
+	// Managed 报告宿主是否仍托管该插件（运行中、启动中、或崩溃后退避等待重启）。
+	// 管理动作的「要不要停/要不要起」必须用它，不能用 Running——见 Host.Managed 的注释。
+	Managed(id string) bool
 }
 
 type PluginService interface {
