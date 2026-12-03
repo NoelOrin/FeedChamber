@@ -149,6 +149,10 @@ func (s *userService) UpdateRole(ctx context.Context, id, role string) error {
 	if s.sessions != nil {
 		_ = s.sessions.RevokeAllForUser(ctx, user.ID)
 	}
+	// 连带吊销该用户的第三方 OAuth/SSO 授权令牌
+	if s.sessions != nil {
+		_ = s.sessions.RevokeOAuthTokensForUser(ctx, user.ID)
+	}
 
 	// best-effort: 同步系统组成员身份
 	if s.groupSync != nil {

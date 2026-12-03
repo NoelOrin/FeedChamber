@@ -307,6 +307,10 @@ func (s *authService) ApproveRegistration(ctx context.Context, userID string) er
 	if s.sessions != nil {
 		_ = s.sessions.RevokeAllForUser(ctx, user.ID)
 	}
+	// 连带吊销该用户的第三方 OAuth/SSO 授权令牌
+	if s.sessions != nil {
+		_ = s.sessions.RevokeOAuthTokensForUser(ctx, user.ID)
+	}
 	return nil
 }
 
@@ -449,6 +453,10 @@ func (s *authService) ChangePassword(ctx context.Context, username, oldPassword,
 	if s.sessions != nil {
 		_ = s.sessions.RevokeAllForUser(ctx, user.ID)
 	}
+	// 连带吊销该用户的第三方 OAuth/SSO 授权令牌
+	if s.sessions != nil {
+		_ = s.sessions.RevokeOAuthTokensForUser(ctx, user.ID)
+	}
 	return nil
 }
 
@@ -507,6 +515,10 @@ func (s *authService) FirstChangePassword(ctx context.Context, username, newPass
 	if s.sessions != nil {
 		_ = s.sessions.RevokeAllForUser(ctx, user.ID)
 	}
+	// 连带吊销该用户的第三方 OAuth/SSO 授权令牌
+	if s.sessions != nil {
+		_ = s.sessions.RevokeOAuthTokensForUser(ctx, user.ID)
+	}
 	return nil
 }
 
@@ -540,6 +552,10 @@ func (s *authService) ResetPassword(ctx context.Context, username, newPassword s
 	if s.sessions != nil {
 		_ = s.sessions.RevokeAllForUser(ctx, user.ID)
 	}
+	// 连带吊销该用户的第三方 OAuth/SSO 授权令牌
+	if s.sessions != nil {
+		_ = s.sessions.RevokeOAuthTokensForUser(ctx, user.ID)
+	}
 	return nil
 }
 
@@ -572,6 +588,10 @@ func (s *authService) ResetPasswordByEmail(ctx context.Context, email, newPasswo
 	// 密码已重置，吊销该用户所有 token
 	if s.sessions != nil {
 		_ = s.sessions.RevokeAllForUser(ctx, user.ID)
+	}
+	// 连带吊销该用户的第三方 OAuth/SSO 授权令牌
+	if s.sessions != nil {
+		_ = s.sessions.RevokeOAuthTokensForUser(ctx, user.ID)
 	}
 	return nil
 }

@@ -6931,22 +6931,102 @@ paths:
       - OAuth
   /oauth/authorize:
     get:
-      description: 标准的 OAuth 2.0 授权端点；GET 展示授权页/跳转，POST 提交同意结果。
+      description: 标准的 OAuth 2.0 授权端点。GET 校验后在已授权时 302 回跳、未授权时渲染同意页；POST 提交同意结果后 302
+        回跳。
+      parameters:
+      - description: 客户端 ID
+        in: query
+        name: client_id
+        required: true
+        type: string
+      - description: 回调地址（须是客户端登记项）
+        in: query
+        name: redirect_uri
+        type: string
+      - description: 固定 code
+        in: query
+        name: response_type
+        required: true
+        type: string
+      - description: 请求的 scope
+        in: query
+        name: scope
+        type: string
+      - description: CSRF state，原样回显
+        in: query
+        name: state
+        type: string
+      - description: PKCE challenge（S256）
+        in: query
+        name: code_challenge
+        type: string
+      - description: S256|plain
+        in: query
+        name: code_challenge_method
+        type: string
+      produces:
+      - text/html
       responses:
-        "200":
-          description: OK
+        "302":
+          description: Found
+          schema:
+            type: object
+        "401":
+          description: Unauthorized
           schema:
             $ref: '#/definitions/pkg.Response'
+      security:
+      - BearerAuth: []
       summary: OAuth 授权端点
       tags:
       - OAuth
     post:
-      description: 标准的 OAuth 2.0 授权端点；GET 展示授权页/跳转，POST 提交同意结果。
+      description: 标准的 OAuth 2.0 授权端点。GET 校验后在已授权时 302 回跳、未授权时渲染同意页；POST 提交同意结果后 302
+        回跳。
+      parameters:
+      - description: 客户端 ID
+        in: query
+        name: client_id
+        required: true
+        type: string
+      - description: 回调地址（须是客户端登记项）
+        in: query
+        name: redirect_uri
+        type: string
+      - description: 固定 code
+        in: query
+        name: response_type
+        required: true
+        type: string
+      - description: 请求的 scope
+        in: query
+        name: scope
+        type: string
+      - description: CSRF state，原样回显
+        in: query
+        name: state
+        type: string
+      - description: PKCE challenge（S256）
+        in: query
+        name: code_challenge
+        type: string
+      - description: S256|plain
+        in: query
+        name: code_challenge_method
+        type: string
+      produces:
+      - text/html
       responses:
-        "200":
-          description: OK
+        "302":
+          description: Found
+          schema:
+            type: object
+        "401":
+          description: Unauthorized
           schema:
             $ref: '#/definitions/pkg.Response'
+      security:
+      - BearerAuth: []
       summary: OAuth 授权端点
       tags:
       - OAuth
@@ -7018,9 +7098,7 @@ paths:
       - OAuth
   /oauth/clients/{id}/reset-secret:
     post:
-      consumes:
-      - application/json
-      description: 生成新的 client_secret，旧密钥立即失效。
+      description: 轮换客户端的 client_secret。
       parameters:
       - description: 资源 ID
         in: path
@@ -7040,7 +7118,7 @@ paths:
             $ref: '#/definitions/pkg.Response'
       security:
       - BearerAuth: []
-      summary: 重置客户端密钥
+      summary: 重置 OAuth 客户端密钥
       tags:
       - OAuth
   /oauth/clients/{id}/update:
@@ -7105,6 +7183,45 @@ paths:
       summary: OAuth 客户端列表
       tags:
       - OAuth
+  /oauth/grants/{clientId}/revoke:
+    post:
+      consumes:
+      - application/json
+      description: 撤销当前用户对一个第三方客户端的授权；下一次 authorize 会重新展示同意页。
+      parameters:
+      - description: 客户端 ID
+        in: body
+        name: client_id
+        required: true
+        schema:
+          type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/pkg.Response'
+      security:
+      - BearerAuth: []
+      summary: 撤销某客户端的 OAuth 授权
+      tags:
+      - OAuth
+  /oauth/grants/list:
+    post:
+      description: 列出当前用户已授予的第三方客户端授权。
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/pkg.Response'
+      security:
+      - BearerAuth: []
+      summary: 我的 OAuth 授权列表
+      tags:
+      - OAuth
   /oauth/providers:
     get:
       consumes:
@@ -7124,7 +7241,7 @@ paths:
     post:
       consumes:
       - application/x-www-form-urlencoded
-      description: 撤销一枚 access token（RFC 7009）。
+      description: 撤销一枚 access token 或 refresh token（RFC 7009）。
       produces:
       - application/json
       responses:
@@ -7139,7 +7256,8 @@ paths:
     post:
       consumes:
       - application/x-www-form-urlencoded
-      description: 以授权码或客户端凭证换取 opaque access token（RFC 6749 形状，非统一信封）。
+      description: 以授权码或刷新令牌换取 opaque access token（RFC 6749 形状，非统一信封）。支持 PKCE 与 refresh_token
+        授予。
       produces:
       - application/json
       responses:
@@ -7148,6 +7266,45 @@ paths:
           schema:
             type: object
       summary: OAuth 令牌端点
+      tags:
+      - OAuth
+  /oauth/userinfo:
+    get:
+      description: 以 Bearer access token 读取资源拥有者声明，按 token 的 scope 收窄（缺 email scope
+        不返回 email）。
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/pkg.Response'
+      security:
+      - BearerAuth: []
+      summary: OAuth 用户信息端点
+      tags:
+      - OAuth
+    post:
+      description: 以 Bearer access token 读取资源拥有者声明，按 token 的 scope 收窄（缺 email scope
+        不返回 email）。
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/pkg.Response'
+      security:
+      - BearerAuth: []
+      summary: OAuth 用户信息端点
       tags:
       - OAuth
   /pages/{slug}:

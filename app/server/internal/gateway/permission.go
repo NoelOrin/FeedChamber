@@ -350,6 +350,9 @@ func (p *PermissionCheckerMiddleware) initRouteMap() {
 	p.addPattern("/api/v1/oauth/{provider}/link", "oauth:self")
 	p.addPattern("/api/v1/oauth/{provider}/unlink", "oauth:self")
 	p.addExact("/api/v1/oauth/authorize", "oauth:self")
+	// 自持授权记录：列出当前用户已授予的客户端授权，并支持撤销。
+	p.addExact("/api/v1/oauth/grants/list", "oauth:self")
+	p.addPattern("/api/v1/oauth/grants/{clientId}/revoke", "oauth:self")
 	// ── OAuth (provider) ──────────────────────────────────
 	p.addExact("/api/v1/oauth/clients", "setting:manage")
 	p.addExact("/api/v1/oauth/clients/list", "setting:manage")

@@ -57,6 +57,9 @@ func (r *reg) publicRoutes() {
 		// Token and revoke authenticate the client, not a user
 		oauth.Post("/token", gw.Provider.Token)
 		oauth.Post("/revoke", gw.Provider.Revoke)
+		// Userinfo: Bearer access token, returns claims narrowed by token scope
+		oauth.Get("/userinfo", gw.Provider.Userinfo)
+		oauth.Post("/userinfo", gw.Provider.Userinfo)
 	})
 
 	// -- SSO OIDC (public endpoints) -----------------------------------------

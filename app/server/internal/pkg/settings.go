@@ -57,6 +57,16 @@ func InitOAuthTTL(ctx context.Context, sg SettingGetter) {
 	OAuthAccessTokenTTL = GetSettingDuration(ctx, sg, "oauth_access_token_ttl", "OAUTH_ACCESS_TOKEN_TTL", 86400)
 }
 
+// OAuthRefreshTokenTTL is the lifetime of refresh tokens. It is decoupled from
+// the access token TTL (which is short) so third parties can renew access tokens
+// without forcing the resource owner to re-authorize. Loaded once at startup.
+var OAuthRefreshTokenTTL = 30 * 24 * time.Hour
+
+// InitOAuthRefreshTTL 从 settings 读取 OAuth refresh token 的有效期。
+func InitOAuthRefreshTTL(ctx context.Context, sg SettingGetter) {
+	OAuthRefreshTokenTTL = GetSettingDuration(ctx, sg, "oauth_refresh_token_ttl", "OAUTH_REFRESH_TOKEN_TTL", 30*24*3600)
+}
+
 // ── 分页配置（启动时从 settings 加载）─────────────────────
 
 var (

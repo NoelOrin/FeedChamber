@@ -24,4 +24,7 @@ type SessionStore interface {
 	// RevokeAllForUser signs a user out everywhere — role change, password
 	// change, ban.
 	RevokeAllForUser(ctx context.Context, userUUID string) error
+	// RevokeOAuthTokensForUser revokes all OAuth/SSO delegations issued to a
+	// user, so a credential rotation also kills third-party refresh tokens.
+	RevokeOAuthTokensForUser(ctx context.Context, userID string) error
 }

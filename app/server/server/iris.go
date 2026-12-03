@@ -98,6 +98,7 @@ func Start(env Env) {
 		&model.OAuthClient{},
 		&model.OAuthAuthorize{},
 		&model.OAuthToken{},
+		&model.OAuthGrant{},
 		&model.APIKey{},
 		&model.UserSession{},
 		&model.SecurityEvent{},
@@ -211,6 +212,7 @@ func Start(env Env) {
 	// 从 settings 表加载运行时配置（OAuth token TTL、分页参数等）
 	initCtx := context.Background()
 	pkg.InitOAuthTTL(initCtx, settingSvc)
+	pkg.InitOAuthRefreshTTL(initCtx, settingSvc)
 	pkg.InitPagination(initCtx, settingSvc)
 	logrus.Infof("配置加载: OAuth access token TTL=%v, page max=%d, default=%d",
 		pkg.OAuthAccessTokenTTL, pkg.PageMaxSize, pkg.PageDefaultSize)

@@ -33,8 +33,17 @@ func (r *recordingSessionStore) Rotate(_ context.Context, old *model.UserSession
 	return &model.UserSession{SessionID: "rotated"}, nil
 }
 
-func (r *recordingSessionStore) Revoke(_ context.Context, _ string) error           { return nil }
-func (r *recordingSessionStore) RevokeAllForUser(_ context.Context, _ string) error { return nil }
+func (r *recordingSessionStore) Revoke(_ context.Context, _ string) error { return nil }
+func (r *recordingSessionStore) RevokeAllForUser(_ context.Context, _ string) error {
+	return nil
+}
+
+// RevokeOAuthTokensForUser 是封号/改密/登出-all 的连带吊销（OAuth 2.0 Provider
+// 对外可用那批改动引入）。缺它时 container_test 直接编译失败——这正是接口
+// 演进的正确反馈方式：新增方法必须让每个实现都表态。
+func (r *recordingSessionStore) RevokeOAuthTokensForUser(_ context.Context, _ string) error {
+	return nil
+}
 
 // TestNew_ReusesInjectedServices is the M-25 regression guard. container.New
 // receives pre-built SpaceService and the session store (server/iris.go hands
