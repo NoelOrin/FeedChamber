@@ -245,7 +245,12 @@ var DefaultSettings = map[string]string{
 	"email_digest_enabled": "false",
 	// OAuth2 / OIDC（access token 为 opaque，仅 id_token 是 JWT）
 	"oauth_access_token_ttl": "86400",
-	"sso_id_token_ttl":       "3600",
+	// refresh token 与 access token 的 TTL 刻意解耦：access 短（24h）限制泄露
+	// 窗口，refresh 长（30d）避免第三方每 24h 把用户重新拉回授权页。
+	// 不在这里登记的话，pkg.OAuthRefreshTokenTTL 会永远落回硬编码默认值，
+	// 后台设置页根本改不到它。
+	"oauth_refresh_token_ttl": "2592000",
+	"sso_id_token_ttl":        "3600",
 	// 分页
 	"page_max_size":     "100",
 	"page_default_size": "20",

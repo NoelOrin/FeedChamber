@@ -47,6 +47,18 @@
 
 > 2026-10-29：项目更名为 Feed Chamber（Go module `feedchamber`、npm `@feedchamber/*`、镜像 `feedchamber-*`）。
 
+## OAuth Provider 对外可用（2026-12-03）
+
+- `oauth_grant.go`（新）：`OAuthGrant` 记录「资源拥有者已同意某客户端」，
+  唯一索引 `(user_id, client_id)`。authorize 命中它且 scope 未收缩时跳过同意页；
+  撤销后下一次 authorize 重新要求同意。
+- `oauth_authorize.go`：授权码行新增 `State` / `CodeChallenge` / `CodeChallengeMethod`，
+  兑换时校验 state 与 PKCE verifier。
+- `oauth_token.go`：新增 `RefreshTokenHash`（列名 `refresh_token`，`json:"-"`），
+  与 access token 同表；refresh 是 opaque `of_rt_` 串，库里只存哈希。
+- `setting.go`：`DefaultSettings` 新增 `oauth_refresh_token_ttl`（默认 2592000 = 30d）。
+  **只写 `pkg/settings.go` 的读取而不登记这里，后台设置页就永远改不到它**。
+
 ## 主题 token 与 meta 标记（2026-10-30）
 
 - `ThemeToken` 的身份是 `(token, mode)`（`idx_theme_token_mode` 复合唯一索引）：同一 token 可分别覆盖明亮与暗色，规范要求「同时作用于两种模式或明确指定其一」。

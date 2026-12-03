@@ -1,5 +1,7 @@
 package model
 
+import "encoding/json"
+
 // OAuthClient represents a registered OAuth 2.0 client (third-party application).
 type OAuthClient struct {
 	ID           uint   `gorm:"primaryKey" json:"id"`
@@ -13,3 +15,14 @@ type OAuthClient struct {
 }
 
 func (OAuthClient) TableName() string { return "oauth_clients" }
+
+// RedirectURIList parses the JSON-encoded redirect_uris column into a slice of
+// allowed callback URLs. A malformed value yields an empty list, so the caller's
+// allow-list check fails closed (no redirect is ever permitted).
+func (c OAuthClient) RedirectURIList() []string {
+	var uris []string
+	if err := json.Unmarshal([]byte(c.RedirectURIs), &uris); err != nil {
+		return nil
+	}
+	return uris
+}

@@ -8684,14 +8684,74 @@
         },
         "/oauth/authorize": {
             "get": {
-                "description": "标准的 OAuth 2.0 授权端点；GET 展示授权页/跳转，POST 提交同意结果。",
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "标准的 OAuth 2.0 授权端点。GET 校验后在已授权时 302 回跳、未授权时渲染同意页；POST 提交同意结果后 302 回跳。",
+                "produces": [
+                    "text/html"
+                ],
                 "tags": [
                     "OAuth"
                 ],
                 "summary": "OAuth 授权端点",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "客户端 ID",
+                        "name": "client_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "回调地址（须是客户端登记项）",
+                        "name": "redirect_uri",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "固定 code",
+                        "name": "response_type",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "请求的 scope",
+                        "name": "scope",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "CSRF state，原样回显",
+                        "name": "state",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "PKCE challenge（S256）",
+                        "name": "code_challenge",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "S256|plain",
+                        "name": "code_challenge_method",
+                        "in": "query"
+                    }
+                ],
                 "responses": {
-                    "200": {
-                        "description": "OK",
+                    "302": {
+                        "description": "Found",
+                        "schema": {
+                            "type": "object"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
                         "schema": {
                             "$ref": "#/definitions/pkg.Response"
                         }
@@ -8699,14 +8759,74 @@
                 }
             },
             "post": {
-                "description": "标准的 OAuth 2.0 授权端点；GET 展示授权页/跳转，POST 提交同意结果。",
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "标准的 OAuth 2.0 授权端点。GET 校验后在已授权时 302 回跳、未授权时渲染同意页；POST 提交同意结果后 302 回跳。",
+                "produces": [
+                    "text/html"
+                ],
                 "tags": [
                     "OAuth"
                 ],
                 "summary": "OAuth 授权端点",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "客户端 ID",
+                        "name": "client_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "回调地址（须是客户端登记项）",
+                        "name": "redirect_uri",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "固定 code",
+                        "name": "response_type",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "请求的 scope",
+                        "name": "scope",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "CSRF state，原样回显",
+                        "name": "state",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "PKCE challenge（S256）",
+                        "name": "code_challenge",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "S256|plain",
+                        "name": "code_challenge_method",
+                        "in": "query"
+                    }
+                ],
                 "responses": {
-                    "200": {
-                        "description": "OK",
+                    "302": {
+                        "description": "Found",
+                        "schema": {
+                            "type": "object"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
                         "schema": {
                             "$ref": "#/definitions/pkg.Response"
                         }
@@ -8857,17 +8977,14 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "生成新的 client_secret，旧密钥立即失效。",
-                "consumes": [
-                    "application/json"
-                ],
+                "description": "轮换客户端的 client_secret。",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "OAuth"
                 ],
-                "summary": "重置客户端密钥",
+                "summary": "重置 OAuth 客户端密钥",
                 "parameters": [
                     {
                         "type": "string",
@@ -8961,6 +9078,70 @@
                 }
             }
         },
+        "/oauth/grants/list": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "列出当前用户已授予的第三方客户端授权。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "OAuth"
+                ],
+                "summary": "我的 OAuth 授权列表",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/pkg.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/oauth/grants/{clientId}/revoke": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "撤销当前用户对一个第三方客户端的授权；下一次 authorize 会重新展示同意页。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "OAuth"
+                ],
+                "summary": "撤销某客户端的 OAuth 授权",
+                "parameters": [
+                    {
+                        "description": "客户端 ID",
+                        "name": "client_id",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/pkg.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/oauth/providers": {
             "get": {
                 "description": "获取所有支持的OAuth提供商及其配置信息",
@@ -8986,7 +9167,7 @@
         },
         "/oauth/revoke": {
             "post": {
-                "description": "撤销一枚 access token（RFC 7009）。",
+                "description": "撤销一枚 access token 或 refresh token（RFC 7009）。",
                 "consumes": [
                     "application/x-www-form-urlencoded"
                 ],
@@ -9009,7 +9190,7 @@
         },
         "/oauth/token": {
             "post": {
-                "description": "以授权码或客户端凭证换取 opaque access token（RFC 6749 形状，非统一信封）。",
+                "description": "以授权码或刷新令牌换取 opaque access token（RFC 6749 形状，非统一信封）。支持 PKCE 与 refresh_token 授予。",
                 "consumes": [
                     "application/x-www-form-urlencoded"
                 ],
@@ -9025,6 +9206,66 @@
                         "description": "OK",
                         "schema": {
                             "type": "object"
+                        }
+                    }
+                }
+            }
+        },
+        "/oauth/userinfo": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "以 Bearer access token 读取资源拥有者声明，按 token 的 scope 收窄（缺 email scope 不返回 email）。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "OAuth"
+                ],
+                "summary": "OAuth 用户信息端点",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/pkg.Response"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "以 Bearer access token 读取资源拥有者声明，按 token 的 scope 收窄（缺 email scope 不返回 email）。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "OAuth"
+                ],
+                "summary": "OAuth 用户信息端点",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/pkg.Response"
                         }
                     }
                 }

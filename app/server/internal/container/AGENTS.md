@@ -68,6 +68,13 @@ func (r *Runtime) Shutdown()                                 // 冲刷浏览量 
 `TrustSvc.StartSyncSubscriber`（`trust:sync`），任一个失败都会阻断启动。
 `Start` 还会 `BadgeSvc.SeedDefaults(ctx)` 补默认徽章——它写库，所以错误必须返回给调用方（此前是构造函数里的 `_ = ...` 静默吞掉）。
 
+## 会话 store 的接口演进（2026-12-03）
+
+`service.SessionStore` 新增 `RevokeOAuthTokensForUser`（封号/改密/登出-all 连带吊销第三方
+OAuth 委托）。接口加方法后，**所有实现都必须表态**——`container_test.go` 的
+`recordingSessionStore` 因此也要补一个空实现，否则整个 container 包编译失败。这正是
+接口演进的正确反馈方式，不要用「可选接口 + 类型断言」绕开。
+
 ## 与 HTTP 层的关系
 
 `Container` 不再被 handler 引用。`server/wiring.go` 的 `newHandler(c)` 把装配结果逐字段映射成 `handler.Deps`（约 38 个服务 + 仅 `/health` 探针需要的 store/kv/cfg），因此：

@@ -191,6 +191,15 @@
 
 `/plugins` Party 追加：`preview`（manage）、`versions/list`（read）、`{id}/rollback`（manage）。固定段 `versions/*` 必须排在 `/{id}/*` 之前。
 
+## OAuth Provider 端点（2026-12-03）
+
+`routes_public.go` 注册 `GET|POST /oauth/userinfo`（Bearer opaque token，由 `AuthChecker`
+解析，不走 protected 段的权限门）；`routes_session.go` 注册 `POST /oauth/grants/list` 与
+`POST /oauth/grants/{clientId}/revoke`（仅本人，作用域由 ctx 会话用户决定）。
+
+`/oauth/authorize` 仍是 **protected**（需要登录态），未登录时由 handler 自己 302 到
+`/login?redirect=`——它不能交给网关的 401 处理，因为这是浏览器导航端点。
+
 ## 浏览记录 / 续读位置（2026-11-09）
 
 新增 `routes_history.go` 段函数 `historyRoutes()`：`POST /history/list`、`/history/clear`、`/history/{postId}/delete` 三条 protected；`routes_content.go` 的 `/posts` Party 追加 `POST /{id}/view`（`h.Post.RecordView`，与 `/{id}/read` 分途）。规范见 `openspec/changes/2026-11-09-browse-history-read-position/`。

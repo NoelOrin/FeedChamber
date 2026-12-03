@@ -169,6 +169,19 @@ func (s *SessionStore) Revoke(ctx context.Context, sessionID string) error {
 	return nil
 }
 
+// RevokeOAuthTokensForUser revokes every OAuth/SSO access token and refresh
+// token issued to a user. It is called when a credential rotation must also
+// invalidate third-party delegations (password change, role/ban change), so a
+// stolen refresh token can't outlive the user re-securing their account.
+func (s *SessionStore) RevokeOAuthTokensForUser(ctx context.Context, userID string) error {
+	if s.db == nil {
+		return nil
+	}
+	return s.db.WithContext(ctx).Model(&model.OAuthToken{}).
+		Where("user_id = ?", userID).
+		Update("revoked", true).Error
+}
+
 // RevokeAllForUser signs a user out everywhere — used by role change, password
 // change and bans. Sessions are enumerated from the DB so each cache entry is
 // removed too; without that, revoked credentials would keep resolving until TTL.

@@ -1,6 +1,9 @@
 package gateway
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"strings"
@@ -13,6 +16,7 @@ import (
 
 	"feedchamber/internal/model"
 
+	"github.com/iris-contrib/httpexpect/v2"
 	"github.com/kataras/iris/v12"
 	"github.com/kataras/iris/v12/httptest"
 	"github.com/stretchr/testify/assert"
@@ -33,7 +37,12 @@ func setupTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	err = db.AutoMigrate(&model.OAuthClient{}, &model.OAuthAuthorize{}, &model.OAuthToken{}, &model.User{})
+	// OAuthGrant 必须一起迁移：authorize 会查它决定是否跳过同意页，
+	// 缺表时表现为 500「Failed to check authorization grant」。
+	err = db.AutoMigrate(
+		&model.OAuthClient{}, &model.OAuthAuthorize{}, &model.OAuthToken{},
+		&model.OAuthGrant{}, &model.User{},
+	)
 	require.NoError(t, err)
 	return db
 }
@@ -207,15 +216,20 @@ func TestOAuthProvider_DeleteClient_Success(t *testing.T) {
 
 // ── Authorize tests ─────────────────────────────────────────────────────────
 
+// 已登录 + 无既有授权 → 渲染同意页（不是直接发码）。
+//
+// 授权码流程必须经过资源拥有者的显式同意，否则任何客户端只要把浏览器导航到
+// /oauth/authorize 就能拿到访问令牌——那等于没有授权这一步。
 func TestOAuthProvider_Authorize_Success(t *testing.T) {
 	db := setupTestDB(t)
 	p := newTestProvider(t, db)
 
-	// Pre-register a client
 	client := &model.OAuthClient{
 		ClientID:     "test-client-id",
 		ClientSecret: testHashedSecret(t),
 		Name:         "Test App",
+		RedirectURIs: `["https://example.com/callback"]`,
+		Scopes:       "read write",
 		CreatedAt:    0,
 	}
 	require.NoError(t, db.Create(client).Error)
@@ -232,19 +246,74 @@ func TestOAuthProvider_Authorize_Success(t *testing.T) {
 
 	e := httptest.New(t, app)
 
-	// GET request
-	resp := e.GET("/authorize").
+	// 无既有授权：GET 返回同意页，且不得颁发授权码。
+	e.GET("/authorize").
 		WithQuery("response_type", "code").
 		WithQuery("client_id", "test-client-id").
+		WithQuery("redirect_uri", "https://example.com/callback").
 		WithQuery("state", "xyz123").
 		WithQuery("scope", "read").
 		Expect().
 		Status(http.StatusOK).
-		JSON().Object()
+		ContentType("text/html", "utf-8")
 
-	resp.Value("code").Number().IsEqual(0)
-	resp.Value("data").Object().Value("code").String().NotEmpty()
-	resp.Value("data").Object().Value("state").String().IsEqual("xyz123")
+	var codes int64
+	require.NoError(t, db.Model(&model.OAuthAuthorize{}).Count(&codes).Error)
+	assert.Zero(t, codes, "同意前不得落授权码")
+}
+
+// 同意后以 302 回跳 redirect_uri?code=...&state=...（RFC 6749 §4.1.2）。
+func TestOAuthProvider_Authorize_ConsentRedirects(t *testing.T) {
+	db := setupTestDB(t)
+	p := newTestProvider(t, db)
+
+	client := &model.OAuthClient{
+		ClientID:     "test-client-id",
+		ClientSecret: testHashedSecret(t),
+		Name:         "Test App",
+		RedirectURIs: `["https://example.com/callback"]`,
+		Scopes:       "read write",
+	}
+	require.NoError(t, db.Create(client).Error)
+
+	app := iris.New()
+	app.Use(func(ctx iris.Context) {
+		ctx.Values().Set("username", "testuser")
+		ctx.Values().Set("user_uuid", "test-user-ulid")
+		ctx.Values().Set("user_role", "user")
+		ctx.Next()
+	})
+	app.Post("/authorize", p.Authorize)
+
+	e := httptest.New(t, app)
+	// DontFollowRedirects：httpexpect 默认会跟随 302，那样断言到的是回跳目标
+	// 的 404，而不是我们真正要验的 Location 头。
+	resp := e.POST("/authorize").
+		WithRedirectPolicy(httpexpect.DontFollowRedirects).
+		WithFormField("response_type", "code").
+		WithFormField("client_id", "test-client-id").
+		WithFormField("redirect_uri", "https://example.com/callback").
+		WithFormField("state", "xyz123").
+		WithFormField("scope", "read").
+		WithFormField("approved", "true").
+		Expect().
+		Status(http.StatusFound)
+
+	loc := resp.Header("Location").Raw()
+	require.Contains(t, loc, "https://example.com/callback?", "必须回跳登记过的 redirect_uri")
+	require.Contains(t, loc, "code=", "回跳必须携带授权码")
+	require.Contains(t, loc, "state=xyz123", "state 必须原样带回")
+
+	// 授权码落库并绑定 state（兑换时比对）。
+	var stored model.OAuthAuthorize
+	require.NoError(t, db.First(&stored).Error)
+	assert.Equal(t, "xyz123", stored.State)
+	assert.Equal(t, "test-user-ulid", stored.UserID)
+
+	// 同意被记录，后续 authorize 可跳过同意页。
+	var grants int64
+	require.NoError(t, db.Model(&model.OAuthGrant{}).Count(&grants).Error)
+	assert.Equal(t, int64(1), grants)
 }
 
 func TestOAuthProvider_Authorize_RejectsUnknownRedirectURI(t *testing.T) {
@@ -324,16 +393,19 @@ func TestOAuthProvider_Authorize_MissingClientID(t *testing.T) {
 		Value("error").String().IsEqual("invalid_request")
 }
 
+// 未登录时以 302 引导到登录页，并带上回跳目标（而不是裸 401）。
+//
+// 授权端点是被浏览器导航过来的：返回一个 JSON 401 会把第三方用户卡在
+// 一个白屏上，正确做法是把他送到登录页，登录后回到这里继续授权。
 func TestOAuthProvider_Authorize_NoAuth(t *testing.T) {
 	db := setupTestDB(t)
 	p := newTestProvider(t, db)
 
-	// Pre-register a client
 	client := &model.OAuthClient{
 		ClientID:     "test-client-id",
 		ClientSecret: testHashedSecret(t),
 		Name:         "Test App",
-		CreatedAt:    0,
+		RedirectURIs: `["https://example.com/callback"]`,
 	}
 	require.NoError(t, db.Create(client).Error)
 
@@ -342,11 +414,18 @@ func TestOAuthProvider_Authorize_NoAuth(t *testing.T) {
 	app.Get("/authorize", p.Authorize)
 
 	e := httptest.New(t, app)
-	e.GET("/authorize").
+	resp := e.GET("/authorize").
+		WithRedirectPolicy(httpexpect.DontFollowRedirects).
 		WithQuery("response_type", "code").
 		WithQuery("client_id", "test-client-id").
+		WithQuery("redirect_uri", "https://example.com/callback").
+		WithQuery("state", "xyz123").
 		Expect().
-		Status(http.StatusUnauthorized)
+		Status(http.StatusFound)
+
+	loc := resp.Header("Location").Raw()
+	assert.Contains(t, loc, "/login", "未登录必须引导到登录页")
+	assert.Contains(t, loc, "redirect=", "必须带上回跳目标，否则登录后丢失授权上下文")
 }
 
 // ── Token tests ─────────────────────────────────────────────────────────────
@@ -400,8 +479,9 @@ func TestOAuthProvider_Token_AuthorizationCode_Success(t *testing.T) {
 	assert.True(t, strings.HasPrefix(raw, oauthAccessTokenPrefix), "access token must be opaque, got %q", raw)
 	resp.Value("token_type").String().IsEqual("Bearer")
 	resp.Value("scope").String().IsEqual("read")
-	// No refresh token: the provider supports no refresh_token grant.
-	resp.NotContainsKey("refresh_token")
+	// 授权码流程必须签发 refresh token，否则第三方每 24h 就要把用户重新拉回授权页。
+	refreshRaw := resp.Value("refresh_token").String().Raw()
+	assert.True(t, strings.HasPrefix(refreshRaw, oauthRefreshTokenPrefix), "refresh token must be opaque, got %q", refreshRaw)
 
 	var row model.OAuthToken
 	require.NoError(t, db.Where("access_token = ?", hashOAuthToken(raw)).First(&row).Error)
@@ -682,4 +762,329 @@ func TestOAuthError(t *testing.T) {
 func TestErrInvalidClient(t *testing.T) {
 	err := ErrInvalidClient
 	assert.Equal(t, "invalid client credentials", err.Error())
+}
+
+// ── 7.2 PKCE ────────────────────────────────────────────────────────────────
+
+// 带 challenge 的授权码必须凭 verifier 兑换；无 verifier 直接拒绝。
+// 这是 PKCE 的整个意义：授权码被截获时，没有 verifier 也换不出 token。
+func TestOAuthProvider_Token_PKCE_RequiresVerifier(t *testing.T) {
+	db := setupTestDB(t)
+	p := newTestProvider(t, db)
+
+	client := &model.OAuthClient{
+		ClientID: "pkce-client", ClientSecret: testHashedSecret(t),
+		Name: "PKCE App", Scopes: "read",
+	}
+	require.NoError(t, db.Create(client).Error)
+	require.NoError(t, db.Create(&model.User{
+		ID: "pkce-user", Username: "pkceuser", Email: "pkce@example.com", Role: "user",
+	}).Error)
+
+	verifier := "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+	// 用生产代码同一条派生规则算 challenge：测试若自己再写一份，
+	// 两边分叉时会一起绿（这正是 PKCE 最不该出错的地方）。
+	sum := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
+	require.NoError(t, db.Create(&model.OAuthAuthorize{
+		Code: "pkce-code", ClientID: "pkce-client", UserID: "pkce-user",
+		Scope: "read", CodeChallenge: challenge, CodeChallengeMethod: "S256",
+		ExpiresAt: time.Now().Add(10 * time.Minute),
+	}).Error)
+
+	app := iris.New()
+	app.Post("/token", p.Token)
+	e := httptest.New(t, app)
+
+	// 无 verifier：拒绝
+	e.POST("/token").
+		WithFormField("grant_type", "authorization_code").
+		WithFormField("code", "pkce-code").
+		WithFormField("client_id", "pkce-client").
+		WithFormField("client_secret", "test-client-secret").
+		Expect().
+		Status(http.StatusBadRequest).
+		JSON().Object().
+		Value("error").String().IsEqual("invalid_grant")
+
+	// 错误 verifier：拒绝
+	e.POST("/token").
+		WithFormField("grant_type", "authorization_code").
+		WithFormField("code", "pkce-code").
+		WithFormField("client_id", "pkce-client").
+		WithFormField("client_secret", "test-client-secret").
+		WithFormField("code_verifier", "wrong-verifier").
+		Expect().
+		Status(http.StatusBadRequest).
+		JSON().Object().
+		Value("error").String().IsEqual("invalid_grant")
+
+	// 正确 verifier：成功（且授权码已被前两次失败保留下来——失败不该烧掉码）
+	e.POST("/token").
+		WithFormField("grant_type", "authorization_code").
+		WithFormField("code", "pkce-code").
+		WithFormField("client_id", "pkce-client").
+		WithFormField("client_secret", "test-client-secret").
+		WithFormField("code_verifier", verifier).
+		Expect().
+		Status(http.StatusOK).
+		JSON().Object().
+		Value("token_type").String().IsEqual("Bearer")
+}
+
+// 不带 challenge 的既有授权码路径保持可用（R2 的缓解措施：不破坏旧集成）。
+func TestOAuthProvider_Token_PKCE_AbsentChallengeStillWorks(t *testing.T) {
+	db := setupTestDB(t)
+	p := newTestProvider(t, db)
+
+	require.NoError(t, db.Create(&model.OAuthClient{
+		ClientID: "legacy-client", ClientSecret: testHashedSecret(t), Name: "Legacy", Scopes: "read",
+	}).Error)
+	require.NoError(t, db.Create(&model.User{
+		ID: "legacy-user", Username: "legacy", Email: "legacy@example.com", Role: "user",
+	}).Error)
+	require.NoError(t, db.Create(&model.OAuthAuthorize{
+		Code: "legacy-code", ClientID: "legacy-client", UserID: "legacy-user",
+		Scope: "read", ExpiresAt: time.Now().Add(10 * time.Minute),
+	}).Error)
+
+	app := iris.New()
+	app.Post("/token", p.Token)
+	httptest.New(t, app).POST("/token").
+		WithFormField("grant_type", "authorization_code").
+		WithFormField("code", "legacy-code").
+		WithFormField("client_id", "legacy-client").
+		WithFormField("client_secret", "test-client-secret").
+		Expect().
+		Status(http.StatusOK)
+}
+
+// ── 7.3 refresh token ───────────────────────────────────────────────────────
+
+// 授权码兑换返回 refresh；refresh 可续期；旧 refresh 用后即废（轮转）。
+func TestOAuthProvider_Token_RefreshRotates(t *testing.T) {
+	db := setupTestDB(t)
+	p := newTestProvider(t, db)
+
+	require.NoError(t, db.Create(&model.OAuthClient{
+		ClientID: "refresh-client", ClientSecret: testHashedSecret(t), Name: "Refresh", Scopes: "read",
+	}).Error)
+	require.NoError(t, db.Create(&model.User{
+		ID: "refresh-user", Username: "refreshuser", Email: "r@example.com", Role: "user",
+	}).Error)
+	require.NoError(t, db.Create(&model.OAuthAuthorize{
+		Code: "refresh-code", ClientID: "refresh-client", UserID: "refresh-user",
+		Scope: "read", ExpiresAt: time.Now().Add(10 * time.Minute),
+	}).Error)
+
+	app := iris.New()
+	app.Post("/token", p.Token)
+	e := httptest.New(t, app)
+
+	first := e.POST("/token").
+		WithFormField("grant_type", "authorization_code").
+		WithFormField("code", "refresh-code").
+		WithFormField("client_id", "refresh-client").
+		WithFormField("client_secret", "test-client-secret").
+		Expect().Status(http.StatusOK).JSON().Object()
+
+	oldRefresh := first.Value("refresh_token").String().Raw()
+	require.NotEmpty(t, oldRefresh)
+
+	// 续期成功，并拿到新的 refresh
+	second := e.POST("/token").
+		WithFormField("grant_type", "refresh_token").
+		WithFormField("refresh_token", oldRefresh).
+		WithFormField("client_id", "refresh-client").
+		WithFormField("client_secret", "test-client-secret").
+		Expect().Status(http.StatusOK).JSON().Object()
+
+	newRefresh := second.Value("refresh_token").String().Raw()
+	assert.NotEmpty(t, newRefresh)
+	assert.NotEqual(t, oldRefresh, newRefresh, "refresh 必须轮转，不能原样返回")
+
+	// 旧 refresh 已作废：重放必须被拒
+	e.POST("/token").
+		WithFormField("grant_type", "refresh_token").
+		WithFormField("refresh_token", oldRefresh).
+		WithFormField("client_id", "refresh-client").
+		WithFormField("client_secret", "test-client-secret").
+		Expect().
+		Status(http.StatusBadRequest).
+		JSON().Object().
+		Value("error").String().IsEqual("invalid_grant")
+}
+
+// client_credentials 无用户，不得签发 refresh（否则第三方能无限续期一个无主令牌）。
+func TestOAuthProvider_Token_ClientCredentialsHasNoRefresh(t *testing.T) {
+	db := setupTestDB(t)
+	p := newTestProvider(t, db)
+
+	require.NoError(t, db.Create(&model.OAuthClient{
+		ClientID: "cc-client", ClientSecret: testHashedSecret(t), Name: "CC", Scopes: "read",
+	}).Error)
+
+	app := iris.New()
+	app.Post("/token", p.Token)
+	httptest.New(t, app).POST("/token").
+		WithFormField("grant_type", "client_credentials").
+		WithFormField("client_id", "cc-client").
+		WithFormField("client_secret", "test-client-secret").
+		WithFormField("scope", "read").
+		Expect().
+		Status(http.StatusOK).
+		JSON().Object().
+		NotContainsKey("refresh_token")
+}
+
+// ── 7.4 userinfo ────────────────────────────────────────────────────────────
+
+// userinfo 按 scope 收窄：没有 email scope 就不返回 email。
+func TestOAuthProvider_Userinfo_ScopeNarrowing(t *testing.T) {
+	db := setupTestDB(t)
+	p := newTestProvider(t, db)
+
+	require.NoError(t, db.Create(&model.OAuthClient{
+		ClientID: "ui-client", ClientSecret: testHashedSecret(t), Name: "UI", Scopes: "read email",
+	}).Error)
+	require.NoError(t, db.Create(&model.User{
+		ID: "ui-user", Username: "uiuser", Email: "ui@example.com", Role: "user", EmailVerified: true,
+	}).Error)
+
+	app := iris.New()
+	app.Get("/userinfo", p.Userinfo)
+	e := httptest.New(t, app)
+
+	// 有 email scope：返回 email + email_verified
+	withEmail, _, err := p.issueOAuthAccessToken(context.Background(), "ui-client", "ui-user", "read email", false)
+	require.NoError(t, err)
+	body := e.GET("/userinfo").
+		WithHeader("Authorization", "Bearer "+withEmail).
+		Expect().Status(http.StatusOK).JSON().Object()
+	body.Value("sub").String().IsEqual("ui-user")
+	body.Value("email").String().IsEqual("ui@example.com")
+	body.Value("email_verified").Boolean().IsTrue()
+
+	// 无 email scope：不得泄露 email
+	noEmail, _, err := p.issueOAuthAccessToken(context.Background(), "ui-client", "ui-user", "read", false)
+	require.NoError(t, err)
+	e.GET("/userinfo").
+		WithHeader("Authorization", "Bearer "+noEmail).
+		Expect().Status(http.StatusOK).JSON().Object().
+		NotContainsKey("email")
+}
+
+// 无 token / 伪造 token 一律 401（userinfo 是受保护端点）。
+func TestOAuthProvider_Userinfo_RequiresToken(t *testing.T) {
+	db := setupTestDB(t)
+	p := newTestProvider(t, db)
+
+	app := iris.New()
+	app.Get("/userinfo", p.Userinfo)
+	e := httptest.New(t, app)
+
+	e.GET("/userinfo").
+		Expect().
+		Status(http.StatusUnauthorized).
+		JSON().Object().
+		Value("error").String().IsEqual("invalid_token")
+
+	e.GET("/userinfo").
+		WithHeader("Authorization", "Bearer of_at_forged").
+		Expect().
+		Status(http.StatusUnauthorized)
+}
+
+// ── 7.5 OAuthGrant ──────────────────────────────────────────────────────────
+
+// 已有授权时跳过同意页直接发码；撤销后重新要求同意。
+func TestOAuthProvider_Grant_SkipsConsentAndRevokeRestores(t *testing.T) {
+	db := setupTestDB(t)
+	p := newTestProvider(t, db)
+
+	require.NoError(t, db.Create(&model.OAuthClient{
+		ClientID: "grant-client", ClientSecret: testHashedSecret(t),
+		Name: "Grant", RedirectURIs: `["https://example.com/cb"]`, Scopes: "read",
+	}).Error)
+
+	app := iris.New()
+	app.Use(func(ctx iris.Context) {
+		ctx.Values().Set("username", "grantuser")
+		ctx.Values().Set("user_uuid", "grant-user")
+		ctx.Values().Set("user_role", "user")
+		ctx.Next()
+	})
+	app.Get("/authorize", p.Authorize)
+	app.Post("/authorize", p.Authorize)
+
+	e := httptest.New(t, app)
+
+	// 先同意一次，建立 grant
+	e.POST("/authorize").
+		WithRedirectPolicy(httpexpect.DontFollowRedirects).
+		WithFormField("response_type", "code").
+		WithFormField("client_id", "grant-client").
+		WithFormField("redirect_uri", "https://example.com/cb").
+		WithFormField("scope", "read").
+		WithFormField("approved", "true").
+		Expect().Status(http.StatusFound)
+
+	// 已有 grant：GET 直接 302 发码，不再渲染同意页
+	e.GET("/authorize").
+		WithRedirectPolicy(httpexpect.DontFollowRedirects).
+		WithQuery("response_type", "code").
+		WithQuery("client_id", "grant-client").
+		WithQuery("redirect_uri", "https://example.com/cb").
+		WithQuery("scope", "read").
+		Expect().Status(http.StatusFound)
+
+	// 撤销后回到同意页
+	require.NoError(t, db.Where("user_id = ? AND client_id = ?", "grant-user", "grant-client").
+		Delete(&model.OAuthGrant{}).Error)
+	e.GET("/authorize").
+		WithRedirectPolicy(httpexpect.DontFollowRedirects).
+		WithQuery("response_type", "code").
+		WithQuery("client_id", "grant-client").
+		WithQuery("redirect_uri", "https://example.com/cb").
+		WithQuery("scope", "read").
+		Expect().Status(http.StatusOK).ContentType("text/html", "utf-8")
+}
+
+// iss 必须是 "<scheme>://<host>"，不能是 "http://://host"。
+//
+// iris 的 ctx.Scheme() 自带 "://"，拼接时多写一次不会编译报错，只会让
+// 所有依赖 iss 做比对的一方（OIDC 客户端、discovery 校验）静默拒收。
+func TestOAuthProvider_Userinfo_IssuerIsWellFormed(t *testing.T) {
+	db := setupTestDB(t)
+	p := newTestProvider(t, db)
+
+	require.NoError(t, db.Create(&model.OAuthClient{
+		ClientID: "iss-client", ClientSecret: testHashedSecret(t), Name: "Iss", Scopes: "read",
+	}).Error)
+	require.NoError(t, db.Create(&model.User{
+		ID: "iss-user", Username: "issuser", Email: "iss@example.com", Role: "user",
+	}).Error)
+
+	token, _, err := p.issueOAuthAccessToken(context.Background(), "iss-client", "iss-user", "read", false)
+	require.NoError(t, err)
+
+	app := iris.New()
+	app.Get("/userinfo", p.Userinfo)
+
+	body := httptest.New(t, app).GET("/userinfo").
+		WithHeader("Authorization", "Bearer "+token).
+		Expect().Status(http.StatusOK).JSON().Object()
+
+	// httptest 的请求没有 Host 头，requestIssuer 会返回空串并**省略** iss——
+	// 半截 "http://" 比没有更糟，它看起来像合法值。
+	body.NotContainsKey("iss")
+
+	// 带 Host 时必须是 scheme://host，且不能出现重复分隔符。
+	withHost := httptest.New(t, app).GET("/userinfo").
+		WithHeader("Authorization", "Bearer "+token).
+		WithHeader("Host", "forum.example.com").
+		Expect().Status(http.StatusOK).JSON().Object()
+	iss := withHost.Value("iss").String().Raw()
+	assert.NotContains(t, iss, "://://", "iss 里不能出现重复的 scheme 分隔符")
+	assert.Equal(t, "http://forum.example.com", iss)
 }

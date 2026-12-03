@@ -25,6 +25,7 @@ type fakeSessionStore struct {
 	issued   []*model.UserSession
 	revoked  []string
 	revokedU []string
+	revokedO []string
 	next     int
 }
 
@@ -63,6 +64,13 @@ func (f *fakeSessionStore) RevokeAllForUser(_ context.Context, userUUID string) 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.revokedU = append(f.revokedU, userUUID)
+	return nil
+}
+
+func (f *fakeSessionStore) RevokeOAuthTokensForUser(_ context.Context, userID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.revokedO = append(f.revokedO, userID)
 	return nil
 }
 

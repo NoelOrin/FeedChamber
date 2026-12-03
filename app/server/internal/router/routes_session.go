@@ -59,6 +59,10 @@ func (r *reg) protectedAuthRoutes() {
 		oauth.Post("/clients/{id}/delete", gw.Provider.DeleteClient)
 		oauth.Get("/authorize", gw.Provider.Authorize)
 		oauth.Post("/authorize", gw.Provider.Authorize)
+
+		// Provider: resource owner's own grants (list/revoke consent)
+		oauth.Post("/grants/list", gw.Provider.ListGrants)
+		oauth.Post("/grants/{clientId}/revoke", gw.Provider.RevokeGrant)
 	})
 
 	// -- SSO OIDC (protected, requires auth) --------------------

@@ -63,8 +63,46 @@ protected.Use(gw.Enforce())
 | `apikey.go` | `APIKeyManager` | `X-API-Key` 或 `Bearer ak_` 认证、每 key 限流、Create/List/Revoke。scope → 权限码的注册表已移到 `internal/authz`（网关、middleware、MCP 共用一份） |
 | `security.go` | `SecurityManager` | 暴力破解计数、IP/用户黑名单、异常位置、安全事件与登录历史、可疑上报 |
 | `oauth.go` + `oauth_{google,github,discord}.go` | `OAuthManager` | **消费方** OAuth2 登录/绑定（Google / GitHub / Discord） |
-| `oauth_provider.go` + `token.go` | `OAuthProvider` | **自建** OAuth 2.0 Provider：客户端注册 / authorize / token（authorization_code + client_credentials）/ revoke；access token 为 opaque |
+| `oauth_provider.go` + `token.go` | `OAuthProvider` | **自建** OAuth 2.0 Provider：客户端注册 / authorize（302 重定向 + 同意页 + state 绑定）/ token（authorization_code + client_credentials + refresh_token）/ userinfo / grants / revoke；access 与 refresh token 都是 opaque |
+| `userinfo.go` | `userinfoClaims` | `/oauth/userinfo` 与 `/sso/userinfo` **共用**的声明构造：按 scope 收窄（`email` 才返回 email/email_verified）。两处各写一份曾导致 discovery 声明 email 而 userinfo 不返回 |
 | `sso.go` + `sso_oidc.go` | `SSOProvider` | OIDC SSO IdP：Discovery / JWKS / Authorize / Token / UserInfo；唯一签发 JWT 的地方是 `id_token`（RS256） |
+
+## OAuth 2.0 Provider 对外可用（2026-12-03）
+
+四块补齐，缺任一块第三方都走不完授权码流程：
+
+**1. authorize 是浏览器端点，不是 JSON API**
+
+| 场景 | 行为 |
+|------|------|
+| 未登录 | 302 到 `/login?redirect=<当前 authorize path+query>`。回 JSON 401 会把第三方用户卡在白屏上 |
+| 已登录 + 无 grant | 渲染轻量 HTML 同意页（`renderConsentPage`） |
+| 已登录 + 有 grant（scope 未收缩） | 直接发码并 302 |
+| POST `approved=true` | 记录 `OAuthGrant` + 302 到 `redirect_uri?code=&state=` |
+
+回跳目标只取 `path+query`，**不接受调用方给的 host**——否则登录跳转就成了开放重定向。
+
+**2. state 与 PKCE 绑定在授权码上**
+
+授权码行（`OAuthAuthorize`）存 `state` / `code_challenge` / `code_challenge_method`。
+兑换时：state 不匹配 → `invalid_grant`；带 challenge 的码必须给 verifier 且派生一致，
+否则 `invalid_grant`。**不带 challenge 的旧路径不受影响**（`code_challenge` 全可选）。
+
+**3. refresh token 轮转**
+
+授权码兑换一并签发 `of_rt_` opaque refresh（独立哈希列）。`handleRefreshTokenGrant`
+**先 revoke 旧行再签发新对**——旧 refresh 用后即废，重放得到 `invalid_grant: revoked`。
+`client_credentials` 不签发 refresh（无用户，无意义）。
+
+**4. userinfo 按 scope 收窄**
+
+`/oauth/userinfo`（GET+POST）与 `/sso/userinfo` 共用 `userinfoClaims`：
+`sub` 恒有，`profile`/`read` 带显示字段，`email` 才带 `email`+`email_verified`。
+
+**`iss` 必须由 `requestIssuer()` 生成**：iris 的 `ctx.Scheme()` **自带 `://`**，再拼一次
+会得到 `http://://host`。这不是显示问题——`iss` 是依赖方与 discovery 比对用的字段，
+拼错会让它们静默拒收。Host 为空时返回空串并**省略** `iss`（半截 `http://` 看起来像
+合法值，比没有更糟）。`TestOAuthProvider_Userinfo_IssuerIsWellFormed` 钉住两侧。
 
 ## 凭证模型（不要退回 JWT）
 
@@ -89,6 +127,8 @@ protected.Use(gw.Enforce())
 | `POST /api/v1/api-keys`、`POST /api/v1/api-keys/list`、`POST /api/v1/api-keys/{id}/revoke` | `APIKey.*` |
 | `POST /api/v1/oauth/token`、`POST /api/v1/oauth/revoke` | `Provider.*`（协议端点，响应体是 RFC 形状，**不走** `pkg.Success` 信封） |
 | `GET /api/v1/oauth/authorize`、`POST /api/v1/oauth/authorize`、`POST /api/v1/oauth/clients*` | `Provider.*` |
+| `GET\|POST /api/v1/oauth/userinfo` | `Provider.Userinfo`（Bearer opaque token，按 scope 收窄） |
+| `POST /api/v1/oauth/grants/list`、`POST /api/v1/oauth/grants/{clientId}/revoke` | `Provider.*`（仅本人） |
 | `GET /api/v1/sso/authorize`、`POST /api/v1/sso/token`、`GET /api/v1/sso/userinfo` | `SSO.*`（协议端点） |
 | `GET /.well-known/openid-configuration`、`GET /.well-known/jwks.json` | `SSO.Discovery` / `SSO.JWKS` |
 

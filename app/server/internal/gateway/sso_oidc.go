@@ -192,7 +192,8 @@ func (p *SSOProvider) Token(ctx iris.Context) {
 	}
 
 	// Access token is opaque (oauth_tokens row); only the id_token is a JWT.
-	accessToken, err := storeOAuthAccessToken(ctx.Request().Context(), p.deps.DB, p.config.ClientID, user.ID, codeData.Scope)
+	// SSO access tokens are bound to a user, so they get a refresh token too.
+	accessToken, _, err := storeOAuthAccessToken(ctx.Request().Context(), p.deps.DB, p.config.ClientID, user.ID, codeData.Scope, true)
 	if err != nil {
 		ctx.StopWithJSON(http.StatusInternalServerError, oauthError("server_error", "Failed to generate access token"))
 		return
@@ -249,17 +250,20 @@ func (p *SSOProvider) UserInfo(ctx iris.Context) {
 		return
 	}
 
+	// Reuse the provider's shared claim builder so /sso/userinfo and
+	// /oauth/userinfo expose an identical claim set for a given user + scope.
+	// The OIDC Issuer is appended here because it is an SSO-specific claim.
 	issuer := p.config.Issuer
 	if issuer == "" {
-		issuer = ctx.Scheme() + "://" + ctx.Host()
+		// 与 /oauth/userinfo 共用同一个推导：ctx.Scheme() 自带 "://"，
+		// 两处各拼一次会各自得到 "http://://host"（见 requestIssuer 的注释）。
+		issuer = requestIssuer(ctx)
 	}
-
-	ctx.JSON(map[string]any{
-		"sub":                user.ID,
-		"name":               user.Username,
-		"preferred_username": user.Username,
-		"iss":                issuer,
-	})
+	claims := userinfoClaims(&user, row.Scope)
+	if issuer != "" {
+		claims["iss"] = issuer
+	}
+	ctx.JSON(claims)
 }
 
 // JWKS handles GET /.well-known/jwks.json.

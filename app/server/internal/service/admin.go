@@ -218,6 +218,9 @@ func (s *adminService) BatchUserAction(ctx context.Context, action string, ids [
 					continue
 				}
 				if err := s.sessions.RevokeAllForUser(ctx, user.ID); err != nil {
+					if err := s.sessions.RevokeOAuthTokensForUser(ctx, user.ID); err != nil {
+						logrus.Warnf("admin: revoke oauth tokens for %s failed: %v", user.ID, err)
+					}
 					logrus.Warnf("admin: revoke sessions for user %s failed: %v", user.ID, err)
 				}
 			}

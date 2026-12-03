@@ -9,7 +9,7 @@
 | 路径 | 说明 |
 |------|------|
 | `specs/<capability>/spec.md` | **已采纳规范**。每个 capability 一个目录，一个 `spec.md`，按 `## Purpose` + `## Requirements` 组织 |
-| `changes/` | 活跃 change（2026-11-11 实测 **3 个**：`2026-11-04-plugin-hooks`、`2026-11-09-backend-domain-consolidation`（草案/未采纳）、`2026-11-09-browse-history-read-position`；`2026-10-28-trust-level-xp-system` 与 `2026-10-29-post-moderation-modes` 均已归档）。每个 change 一个目录：`proposal.md` + `tasks.md` + `specs/<capability>/spec.md`（delta） |
+| `changes/` | 活跃 change（2026-12-03 实测 **4 个**：`2026-11-04-plugin-hooks`、`2026-11-09-backend-domain-consolidation`（草案/未采纳）、`2026-11-09-browse-history-read-position`、`2026-11-13-oauth-provider-external-readiness`；`2026-10-28-trust-level-xp-system` 与 `2026-10-29-post-moderation-modes` 均已归档）。每个 change 一个目录：`proposal.md` + `tasks.md` + `specs/<capability>/spec.md`（delta），可带 `.openspec.yaml` |
 | `changes/archive/YYYY-MM-DD-<name>/` | 已归档 change，附带 `.openspec.yaml`（`schema` + `created`） |
 | `config.yaml` | OpenSpec 项目配置（`schema: spec-driven`） |
 

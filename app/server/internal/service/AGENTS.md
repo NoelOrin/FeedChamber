@@ -221,6 +221,16 @@ email_enabled/elapsed_ms/error/notice）。
 - `Preview` 返回能力/依赖清单（临时目录拉一份读 `package.json`，用完即删），**不落库、不起进程**。
 - `ListVersions` / `RollbackAs`：每次安装/升级落一条 `plugin_versions`（note = install/upgrade/rollback）；回滚按历史 manifest 与来源重装。
 
+## OAuth 令牌连带吊销（2026-12-03）
+
+`SessionStore.RevokeOAuthTokensForUser(ctx, userID)` 把该用户全部 `oauth_tokens` 置
+`revoked`（含 refresh）。调用点：`user.UpdateRole`（含封号）、`auth` 的改密 / 重置密码 /
+登出-all、`admin` 的批量操作。
+
+**它与 `RevokeAllForUser` 是两件事**：前者吊销会话 sid（`user_sessions` 行），后者吊销
+第三方 OAuth 委托（`oauth_tokens` 行）。只做前者的话，被封号的用户手里的第三方 token
+在 TTL 内仍能调业务接口——那是本次一并收掉的口子。
+
 ## 浏览记录 / 续读位置（2026-11-09）
 
 四个新方法 `RecordView(ctx, postID, cursor)` / `ListHistory(ctx, page, pageSize)` / `DeleteHistory(ctx, postID)` / `ClearHistory(ctx)` **都长在 `postService`（`PostService` 接口）里，没有新建 service**；`handler/history.go` 直接复用 `d.Post`。

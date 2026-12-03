@@ -6,7 +6,8 @@
 
 1. 加载 Config
 2. 创建 DB Store (SQL)
-3. AutoMigrate（注册所有模型）
+3. AutoMigrate（注册所有模型；2026-12-03 新增 `OAuthGrant`——OAuth 2.0 Provider 的
+   (user, client) 授权记忆，缺表时 authorize 查 grant 会 500）
 4. Seed 种子数据（角色/权限/管理员/设置/元标记）
 5. 构造 PermissionService + SettingService + BannedService + SpaceService
 6. 构造 Container → Handler → Router
