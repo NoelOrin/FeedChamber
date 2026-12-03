@@ -104,6 +104,21 @@
 - 改 `Enforcer` 的检查顺序会影响错误码语义（`CodeForbidden` / `CodeRateLimited` / `CodeToolDisabled`），客户端依赖这些码做提示。
 - 结果体积上限由设置 `mcp_max_result_bytes` 控制（默认 8192），超限截断正文并标注。
 
+## 域重组后的依赖形状（2026-12-03）
+
+`ToolsDeps` 的 8 个字段从单一的 `service.XxxService` 拆到了四个域：
+
+| 字段 | 域 |
+|------|-----|
+| `Posts` / `Contents` / `Spaces` / `Tags` | `content` |
+| `Likes` / `Favorites` | `engagement` |
+| `Users` | `identity` |
+| `Customize` | `ops` |
+
+**本包因此横跨全部六个域**，但它不在 `internal/app/importboundary_test.go` 的域序约束里——MCP Server 是**对外协议入口**，与 `gateway` 同级，不是业务域。这也是它保留在 `internal/mcp` 而不是塞进某个域的原因：塞进任一域都会让那个域反向依赖另外五个。
+
+`WriteActor` 随之落到 `ops.WriteActor`（站点自定义的写入身份），与 `Customize` 服务同域。
+
 ## 工具调用必须注入 viewer 身份（2026-10-30）
 
 `server.go` 的 `handleToolCall` 在调 `tool.Handler` 之前执行
