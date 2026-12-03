@@ -109,15 +109,29 @@ app/admin/layout.tsx          →  <AdminShell>（'use client'）
 
 列表里的 `enabled` 只表达「启停」，不要套 `AppliedBadge`——列表接口没有 `applied` 字段，那是**写入结果**的语义，由保存回调的 toast 呈现（`applied=false` 时必须说明「已保存为草稿」及 `reason`）。
 
-## 插件管理页（`plugins/`，2026-11-05）
+## 插件管理页（`plugins/`，2026-11-05，2026-12-03 修订）
+
+**列表新增「能力 / 钩子」列**：`plugins.capabilities` / `plugins.hooks` 是安装时批准的
+快照，装完之后必须还能查到——此前它们只在安装前的预览弹窗里出现，装完就消失，管理员
+无法回答「这个插件到底拿到了哪些权限」。列里用 `parseStringList` 解 JSON 数组字符串。
+
+**运行状态 15s 轮询**：状态由**进程侧驱动**（supervisor 回调落库），前端没有任何写操作
+能触发失效。没有轮询的话，插件崩溃后状态列会永远停在打开页面那一帧。
+
+**`Update` 不再携带 `enabled`**：启停唯一入口是 Switch → `setEnabled`（它同时驱动进程）。
+元数据表单混入 `enabled` 会出现「库里已禁用、进程还在跑」，而漏传字段的客户端还会用
+Go 零值把插件静默禁用。
+
+**卸载确认文案已更新**：现在会删掉插件配置、安装记录、版本历史**以及磁盘上的插件目录**。
+
 
 `/admin/plugins` 已按后端 v2 契约重做（此前是 v1 声明式元数据 CRUD，`install` 请求体与后端 `PluginInstallInput` 完全不匹配、点一次必失败）：
 
 - **安装**走 `pluginService.install({plugin_id, source_id, manifest, dir?})`：来源下拉只列 `status=approved` 的（pending/rejected 禁用并标注），manifest 是 `plugin.json` 原文 textarea。
 - **来源审批**同页：列表 + 新建 + 批准/拒绝（`sources/*`）。没有来源 UI 时管理员根本无法装任何 v2 插件。
 - **运行状态**由 `pluginService.listInstalls()` 与 `list()` 按 `plugin_id` 合并展示（status badge / restarts / last_error）——**不要**再调单插件详情端点（`/{id}` 会被网关前缀判成 `plugin:manage`，只读详情权限错配）。
-- **卸载**调 `pluginService.uninstall(id)`（后端停进程 + 清 `plugins` 与 `plugin_installs` 两表），文案必须说明这一点；旧 `delete` 只删一行会留孤儿进程。
-- **编辑**必须显式传 `enabled: editing.enabled`：后端 `Update` 用 `pluginRow.Enabled = input.Enabled` 取零值，漏传会把插件静默禁用。
+- **卸载**调 `pluginService.uninstall(id)`：后端停进程 → 删 `plugins` / `plugin_installs` / `plugin_versions` → **删磁盘目录**。文案必须说明「含磁盘目录」，因为不删目录的话 `Fetch` 会拒绝非空目录，同一 ID 从此再也装不回来。
+- **编辑不传 `enabled`**：启停唯一入口是 Switch → `setEnabled`（它同时驱动进程）。`UpdateAs` 刻意不写这一列——混进元数据表单会出现「库里已禁用、进程还在跑」。
 - 三个 query（list / sources / installs）各自 `isError` → `Alert variant="destructive"`，遵循「列表页的错误态（2026-10-30）」。
 
 权限：`plugin:read` 为读级码（`route-access.ts` 的 `/admin/plugins` 为 `anyOf: ['plugin:read','plugin:manage']`），写操作由后端网关把守。

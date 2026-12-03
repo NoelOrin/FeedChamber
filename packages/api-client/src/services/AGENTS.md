@@ -96,7 +96,17 @@ export const postService = {
 
 两者都在 `src/index.ts` re-export；新增/改动端点后同步 `packages/api-client/AGENTS.md` 的服务清单与 `openapi.json`。
 
-## 插件服务（2026-11-05）
+## 插件服务（2026-11-05，2026-12-03 修订）
+
+**长任务走 `postLongRunning`**：`install` / `preview` / `rollback` 后端要同步跑
+`git clone` + `npm install`（各 120s），默认 3s 预算会让前端必然先报超时。契约测试
+`plugin.test.ts` 断言这三个方法**不**调用 `post`。
+
+**`PluginUpdateInput` 去掉了 `enabled`**：启停唯一入口是 `setEnabled`。`update` 只提交
+元数据，测试断言 body 里不含 `enabled`。
+
+**`PluginInstallStatus` 去掉了 `starting`**：进程拉起是同步的，后端也没有这个状态。
+
 
 `plugin.ts` 覆盖 `/admin/plugins/{list,sources/list,installs/list,install,preview,versions/list,{id}/rollback,sources/create,sources/{id}/approve,sources/{id}/reject,{id}/update,{id}/status,{id}/uninstall,{id}/delete}`；类型与常量在同目录 `plugin.test.ts` 有契约测试（vitest，mock `post` 断言 URL/方法/body）。不提供单插件详情方法（见 `app/web/app/admin/AGENTS.md` 的说明）。
 

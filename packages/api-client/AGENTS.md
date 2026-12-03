@@ -6,7 +6,7 @@ Web 和 Dashboard 共同依赖，封装所有后端 API 调用。
 
 | 文件 | 说明 |
 |------|------|
-| client.ts | `authFetch` 封装：自动 Bearer token、401 自动刷新重试、默认超时 3s。**401 只在「已登录但会话过期」（`master_auth=1` 且刷新失败）时才整页跳 `/login`**；匿名访客的 401（公开页上挂的 profile / 通知数等接口本就会 401）只清本地态并抛 `AuthError`，不跳转——否则 `post_auth_required=false` 的公开内容页一进来就被硬跳登录墙 |
+| client.ts | `authFetch` 封装：自动 Bearer token、401 自动刷新重试、默认超时 3s；`postLongRunning` 是 300s 预算的长任务入口（见下）。**401 只在「已登录但会话过期」（`master_auth=1` 且刷新失败）时才整页跳 `/login`**；匿名访客的 401（公开页上挂的 profile / 通知数等接口本就会 401）只清本地态并抛 `AuthError`，不跳转——否则 `post_auth_required=false` 的公开内容页一进来就被硬跳登录墙 |
 | types.ts | 所有 API 响应类型定义（`User`, `PostListItem`, `ContentListItem`, `AdminStats`, `SearchResults`, `EntitySearchResult<T>` 等） |
 | constants.ts | 类型化常量（`ErrorCode`, `PermissionCode`, `SettingKey`, `ModerationMode`, `RoleName`, `PostStatus`, `STATUS_FILTER_ALL`, `API_BASE_URL`）。`ModerationMode`（`off` / `async` / `external` / `manual`）与后端 `model.ModerationMode*` 一一对应，**默认 `async`** |
 | services/auth.ts | 认证 API |
@@ -44,6 +44,16 @@ Web 和 Dashboard 共同依赖，封装所有后端 API 调用。
 ## 常量（2026-10-30）
 
 `SettingKey` 新增 `MCP_ENABLED` / `MCP_DISABLED_TOOLS` / `MCP_MAX_RESULT_BYTES`——它们与后台 `app/admin/settings/settingsConfig.ts` 的白名单必须成对维护：漏登记就没有任何 UI 能改到该设置。
+
+## 请求超时可覆盖（2026-12-03）
+
+`DEFAULT_TIMEOUT_MS` 仍是 3s，但 `post` / `request` 现在接受第三个参数 `RequestOptions`
+（`timeoutMs`）。**同步执行长任务的端点必须走 `postLongRunning`（300s）**：
+插件 `install` / `preview` / `rollback` 后端要跑 `git clone` + `npm install`（各 120s），
+用默认 3s 预算会让前端必然先报 "Request timed out"，而后端其实还在装——用户看到失败、
+刷新后插件又出现了。
+
+单独开一个入口而不是给 `post` 传参：调用点必须一眼看出这条请求**不受**默认预算约束。
 
 ## 插件服务 v2（2026-11-05）
 
