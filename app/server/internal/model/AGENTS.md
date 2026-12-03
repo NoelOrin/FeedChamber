@@ -12,10 +12,16 @@
 - 缓存用包级 map + `LoadXxxCache()` 函数 (如 roleCache)
 - DTO/ListItem 结构体用于列表查询的扁平化输出
 
+## 跨域共享词汇
+
+当一个纯数据类型或常量同时被两个不相邻的域使用时（例如 `DarkZoneSlug` 被 content 与 ops 共用、`SitemapEntry` 被 ops handler 与 repository 共用），它 MUST 落在 `internal/model`，MUST NOT 靠 import 另一个域来解决——那会制造反向依赖，被 `internal/app/importboundary_test.go` 拦下。
+
 ## 文件列表
 
 | 文件 | 模型 | 说明 |
 |------|------|------|
+| space_system.go | `DarkZoneSlug` | 「暗区」系统版面的 slug 常量。content（发帖路由）与 ops（动议面板）都要用，放这里避免两域互相依赖 |
+| sitemap.go | `SitemapEntry` | sitemap 投影（id/slug/updated_at）。ops 的 SEO handler 要用，而 handler 不得 import repository |
 | user.go | User, UserResponse, PublicUser | 用户，含 ID Hook、`ToResponse` / `ToPublic`。等级与 XP 是派生缓存：`TrustLevel` 为数值、`TotalXP`（列/JSON 均为 `total_xp`；`total_points` 兼容别名已在 P4 下线）、`LevelEvaluatedAt` / `LevelMetrics` / `LevelManual`。只有 `TrustService.Recompute` 可以写这些字段 |
 | post.go | Post, PostListItem, PostDetail | 帖子实体 + 列表 DTO + 详情 DTO (含作者/版面名/统计/正文)。`FeaturedAt` 非空即精华，是 XP 指标 `featured_post_count` 的唯一来源；`MinLevel` 是单帖可见性覆盖（0=继承版面） |
 | content.go | Content, ContentListItem | 内容实体 + 内容列表 DTO |

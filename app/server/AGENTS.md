@@ -13,6 +13,28 @@
 | server/migrate.go | 存量库升级：`migrateTrustData`（等级数值化 / `total_xp` 回填）+ `seedTrustDefaults`（XP 规则 / 等级 / 连续签到阶梯） |
 | db/migrations/*.sql | 手写迁移/清理脚本，**没有自动执行器**（与 AutoMigrate 并存）：由人按需手动跑。每个脚本自带「背景 / 是否可选 / 幂等性 / 兼容性」四段注释，见 `cleanup_space_watches.sql` |
 
+## 领域骨架（2026-11-09 起）
+
+业务代码按**领域**分目录，域内再按 `service/` 与 `handler/` 分层。域间单向依赖，顺序为：
+
+```
+core → identity → growth → engagement → content → ops
+```
+
+| 域 | 目录 | 职责 |
+|----|------|------|
+| core | `internal/core/` | 设置、权限、会话接口形状、邮件、审计、出站 MCP 客户端。不依赖任何业务域 |
+| identity | `internal/identity/` | 注册登录、MFA、用户、角色、用户组、邀请、禁言、OAuth 消费方 |
+| growth | `internal/growth/` | XP/等级、门控规则、版面可见性、签到、徽章、排行榜 |
+| engagement | `internal/engagement/` | 点赞、收藏、关注、订阅、拉黑、通知、私信、举报 |
+| content | `internal/content/` | 帖子、评论、标签、版面、草稿、修订、审核、@提及 |
+| ops | `internal/ops/` | 后台管理、公告、备份、Webhook、插件、动议、自定义、主题、上传、跨域读模型 |
+| app | `internal/app/` | 装配：6 个域聚合体 + `/health` + import 边界门禁 |
+
+`internal/model` 与 `internal/repository` 是**共享内核**，保持扁平，不按域拆分：`User`/`Post` 被几乎每个域引用，拆它们只会制造反向依赖。
+
+域间方向、`service` 不依赖 `handler`、`handler` 不碰 repository——三条都由 `internal/app/importboundary_test.go` 强制执行。
+
 ## 启动顺序
 
 1. 加载 Config
@@ -21,7 +43,7 @@
 4. `migrateTrustData` + `migrateSpaceVisibility`（存量库：`trust_level` 字符串 → 数值、`total_points` → `total_xp`、`auth_required` → `visibility`；删除死列 `users.reputation` / `spaces.post_count`。必须早于任何读取 `users` 的种子步骤）
 5. Seed 种子数据（角色/权限/管理员/设置/元标记）；`seedTrustDefaults` / `seedGateDefaults` 只在对应配置表为空时写入
 6. 构造 PermissionService + SettingService + BannedService + SpaceService
-7. 构造 Container → Handler → Router
+7. 构造 Container → Handler（`wiring.go` 逐域装配）→ Router
 8. 注册 Swagger（另在 `iris.New()` 后配置 `iris.WithFireMethodNotAllowed` + `middleware.RegisterNotFoundHandlers(app)`：404/405 统一信封）
 9. 启动 HTTP Server
 

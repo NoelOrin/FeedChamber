@@ -13,12 +13,12 @@ func (r *reg) gateRoutes() {
 
 	protected.PartyFunc("/admin/gates", func(a iris.Party) {
 		a.Use(middleware.RequirePermission(deps, model.PermGateManage))
-		a.Post("/meta", h.Gate.Meta)
-		a.Post("/list", h.Gate.ListRules)
-		a.Post("/save", h.Gate.SaveRule)
-		a.Post("/{id}/delete", h.Gate.DeleteRule)
-		a.Post("/defaults/list", h.Gate.ListDefaults)
-		a.Post("/defaults/save", h.Gate.SaveDefault)
-		a.Post("/simulate", h.Gate.Simulate)
+		a.Post("/meta", h.Growth.Gate.Meta)
+		a.Post("/list", h.Growth.Gate.ListRules)
+		a.Post("/save", h.Growth.Gate.SaveRule)
+		a.Post("/{id}/delete", h.Growth.Gate.DeleteRule)
+		a.Post("/defaults/list", h.Growth.Gate.ListDefaults)
+		a.Post("/defaults/save", h.Growth.Gate.SaveDefault)
+		a.Post("/simulate", h.Growth.Gate.Simulate)
 	})
 }

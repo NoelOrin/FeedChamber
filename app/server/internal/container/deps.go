@@ -2,11 +2,13 @@ package container
 
 import (
 	"feedchamber/internal/config"
+	content "feedchamber/internal/content/service"
+	core "feedchamber/internal/core/service"
 	"feedchamber/internal/db"
+	identity "feedchamber/internal/identity/service"
 	"feedchamber/internal/mcp"
 	"feedchamber/internal/pkg/eventbus"
 	"feedchamber/internal/pkg/kvstore"
-	"feedchamber/internal/service"
 	"feedchamber/internal/storage"
 )
 
@@ -21,14 +23,14 @@ type Deps struct {
 	KV         kvstore.Store
 	EventBus   *eventbus.EventBus
 	Storage    storage.Provider
-	Permission service.PermissionService
-	Setting    service.SettingService
-	Banned     service.BannedService
-	Space      service.SpaceService
+	Permission core.PermissionService
+	Setting    core.SettingService
+	Banned     identity.BannedService
+	Space      content.SpaceService
 	// Sessions 是服务端会话权威：Login 经由它签发凭证，改角色/改密/封号经由它吊销。
-	Sessions service.SessionStore
+	Sessions core.SessionStore
 	// Security 是暴力破解防护管理器（internal/gateway.SecurityManager）。
-	Security service.SecManager
+	Security identity.SecManager
 	// MCP 是站点对外暴露的 MCP Server（P2）。为 nil 时 /mcp 不注册。
 	//
 	// 由 composition root 构造后注入：它的 Enforcer 需要 gateway 用的同一套

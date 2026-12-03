@@ -16,8 +16,8 @@ func (r *reg) historyRoutes() {
 	protected, h := r.protected, r.h
 
 	protected.PartyFunc("/history", func(p iris.Party) {
-		p.Post("/list", h.History.List)
-		p.Post("/clear", h.History.Clear)
-		p.Post("/{postId}/delete", h.History.Delete)
+		p.Post("/list", h.Ops.History.List)
+		p.Post("/clear", h.Ops.History.Clear)
+		p.Post("/{postId}/delete", h.Ops.History.Delete)
 	})
 }

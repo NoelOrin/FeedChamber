@@ -16,9 +16,9 @@ func (r *reg) dashboardRoutes() {
 	// 不再作为业务路由暴露，避免抓取端需要 admin 令牌。
 
 	// ── Dashboard (首页聚合) ──────────────────────────────────
-	protected.Post("/dashboard", h.Home.Dashboard)
+	protected.Post("/dashboard", h.Ops.Home.Dashboard)
 
-	protected.Post("/user/{id}/badges/list", h.Badge.ListByUser)
+	protected.Post("/user/{id}/badges/list", h.Growth.Badge.ListByUser)
 }
 
 // protectedAuthRoutes 登录态下的身份与会话端点：登出、改密、邮箱验证、MFA，
@@ -28,28 +28,28 @@ func (r *reg) protectedAuthRoutes() {
 
 	protected.PartyFunc("/auth", func(auth iris.Party) {
 		auth.Post("/logout", gw.Session.LogoutHandler)
-		auth.Post("/refresh", h.Auth.RefreshToken)
+		auth.Post("/refresh", h.Identity.Auth.RefreshToken)
 		auth.Post("/send_verify_email",
 			middleware.RateLimit(deps.Limiter, "send_verify_email", 3, time.Minute),
-			h.Auth.SendVerifyEmail)
+			h.Identity.Auth.SendVerifyEmail)
 		auth.Post("/verify_email",
 			middleware.RateLimit(deps.Limiter, "verify_email", 10, time.Minute),
-			h.Auth.VerifyEmail)
-		auth.Post("/change_password", h.Auth.ChangePassword)
-		auth.Post("/first_change_password", h.Auth.FirstChangePassword)
-		auth.Post("/reset_password", h.Auth.ResetPassword)
-		auth.Post("/mfa/totp/setup", h.MFA.SetupTOTP)
-		auth.Post("/mfa/totp/enable", h.MFA.EnableTOTP)
-		auth.Post("/mfa/totp/disable", h.MFA.DisableTOTP)
-		auth.Post("/mfa/backup/regenerate", h.MFA.RegenerateBackup)
+			h.Identity.Auth.VerifyEmail)
+		auth.Post("/change_password", h.Identity.Auth.ChangePassword)
+		auth.Post("/first_change_password", h.Identity.Auth.FirstChangePassword)
+		auth.Post("/reset_password", h.Identity.Auth.ResetPassword)
+		auth.Post("/mfa/totp/setup", h.Identity.MFA.SetupTOTP)
+		auth.Post("/mfa/totp/enable", h.Identity.MFA.EnableTOTP)
+		auth.Post("/mfa/totp/disable", h.Identity.MFA.DisableTOTP)
+		auth.Post("/mfa/backup/regenerate", h.Identity.MFA.RegenerateBackup)
 	})
 
 	// ── OAuth (protected, account management + provider) ──────
 	protected.PartyFunc("/oauth", func(oauth iris.Party) {
 		// Consumer OAuth: linked account management
-		oauth.Get("/accounts", h.OAuth.GetLinkedAccounts)
-		oauth.Post("/{provider}/link", h.OAuth.LinkAccount)
-		oauth.Post("/{provider}/unlink", h.OAuth.UnlinkAccount)
+		oauth.Get("/accounts", h.Identity.OAuth.GetLinkedAccounts)
+		oauth.Post("/{provider}/link", h.Identity.OAuth.LinkAccount)
+		oauth.Post("/{provider}/unlink", h.Identity.OAuth.UnlinkAccount)
 
 		// OAuth provider: client registration (admin) + authorize
 		oauth.Post("/clients", gw.Provider.RegisterClient)
@@ -74,31 +74,31 @@ func (r *reg) userRoutes() {
 	// -- User -------------------------------------------------
 	// Public profile (optional auth for is_following check)
 	v1.PartyFunc("/user", func(u iris.Party) {
-		u.Get("/{id}/profile", h.User.GetPublicProfile)
+		u.Get("/{id}/profile", h.Ops.Profile.GetPublicProfile)
 	})
 
 	protected.PartyFunc("/user", func(u iris.Party) {
-		u.Get("/profile", h.User.GetProfile)
-		u.Post("/profile/update", h.User.UpdateProfile)
-		u.Post("/search", h.User.Search)
-		u.Post("/list", h.User.List)
-		u.Get("/{id}", h.User.GetByID)
-		u.Post("/{id}/delete", h.User.Delete)
-		u.Post("/{id}/role/update", h.User.UpdateRole)
-		u.Post("/{id}/trust_level/update", h.User.UpdateTrustLevel)
+		u.Get("/profile", h.Identity.User.GetProfile)
+		u.Post("/profile/update", h.Identity.User.UpdateProfile)
+		u.Post("/search", h.Identity.User.Search)
+		u.Post("/list", h.Identity.User.List)
+		u.Get("/{id}", h.Identity.User.GetByID)
+		u.Post("/{id}/delete", h.Identity.User.Delete)
+		u.Post("/{id}/role/update", h.Identity.User.UpdateRole)
+		u.Post("/{id}/trust_level/update", h.Ops.Profile.UpdateTrustLevel)
 
 		// 全局禁言
-		u.Post("/{id}/banned", h.Banned.Ban)
-		u.Post("/{id}/unbanned", h.Banned.Unban)
-		u.Post("/{id}/banned/status", h.Banned.Get)
-		u.Post("/{id}/banned/overview", h.Banned.ListByUserID)
+		u.Post("/{id}/banned", h.Identity.Banned.Ban)
+		u.Post("/{id}/unbanned", h.Identity.Banned.Unban)
+		u.Post("/{id}/banned/status", h.Identity.Banned.Get)
+		u.Post("/{id}/banned/overview", h.Identity.Banned.ListByUserID)
 
 		// 活跃度
-		u.Post("/{id}/activity", h.User.GetActivity)
+		u.Post("/{id}/activity", h.Identity.User.GetActivity)
 
 		// 版面禁言
-		u.Post("/{id}/space/{space_id}/banned", h.Banned.BanInSpace)
-		u.Post("/{id}/space/{space_id}/unbanned", h.Banned.UnbanInSpace)
-		u.Post("/{id}/space/{space_id}/banned/status", h.Banned.GetInSpace)
+		u.Post("/{id}/space/{space_id}/banned", h.Identity.Banned.BanInSpace)
+		u.Post("/{id}/space/{space_id}/unbanned", h.Identity.Banned.UnbanInSpace)
+		u.Post("/{id}/space/{space_id}/banned/status", h.Identity.Banned.GetInSpace)
 	})
 }

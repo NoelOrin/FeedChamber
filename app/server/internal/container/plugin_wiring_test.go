@@ -1,13 +1,15 @@
 package container
 
 import (
+	content "feedchamber/internal/content/service"
+	core "feedchamber/internal/core/service"
+	identity "feedchamber/internal/identity/service"
 	"testing"
 
 	"feedchamber/internal/config"
 	"feedchamber/internal/db"
 	"feedchamber/internal/pkg/testnats"
 	"feedchamber/internal/repository"
-	"feedchamber/internal/service"
 
 	"github.com/stretchr/testify/require"
 )
@@ -28,15 +30,15 @@ func newTestContainer(t *testing.T) *Container {
 	kv := testnats.NewKVStore(t, "container_plugin_wiring_test")
 	bus := testnats.NewEventBus(t)
 
-	permSvc := service.NewPermissionService(
+	permSvc := core.NewPermissionService(
 		repository.NewPermissionRepository(store),
 		repository.NewSpaceRolePermissionRepository(store),
 		repository.NewGroupRepository(store),
 		kv,
 	)
-	settingSvc := service.NewSettingService(repository.NewSettingRepository(store), kv)
-	bannedSvc := service.NewBannedService(repository.NewBannedRepository(store), kv, db.NewTransactionManager(store))
-	spaceSvc := service.NewSpaceService(
+	settingSvc := core.NewSettingService(repository.NewSettingRepository(store), kv)
+	bannedSvc := identity.NewBannedService(repository.NewBannedRepository(store), kv, db.NewTransactionManager(store))
+	spaceSvc := content.NewSpaceService(
 		repository.NewSpaceRepository(store),
 		repository.NewPostRepository(store),
 		db.NewTransactionManager(store),

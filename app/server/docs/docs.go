@@ -7688,7 +7688,7 @@ const docTemplate = `{
                         "name": "body",
                         "in": "body",
                         "schema": {
-                            "$ref": "#/definitions/handler.ListParams"
+                            "$ref": "#/definitions/httpx.ListParams"
                         }
                     }
                 ],
@@ -7803,7 +7803,7 @@ const docTemplate = `{
                         "name": "body",
                         "in": "body",
                         "schema": {
-                            "$ref": "#/definitions/handler.ListParams"
+                            "$ref": "#/definitions/httpx.ListParams"
                         }
                     }
                 ],
@@ -15017,7 +15017,7 @@ const docTemplate = `{
         },
         "/user/{id}/profile": {
             "get": {
-                "description": "根据用户 ID 获取用户公开资料（含帖子/评论/点赞统计）",
+                "description": "返回公开资料；登录用户额外得到 is_following",
                 "consumes": [
                     "application/json"
                 ],
@@ -15027,7 +15027,7 @@ const docTemplate = `{
                 "tags": [
                     "用户"
                 ],
-                "summary": "获取用户公开资料",
+                "summary": "用户公开主页",
                 "parameters": [
                     {
                         "type": "string",
@@ -15640,7 +15640,7 @@ const docTemplate = `{
                         "name": "body",
                         "in": "body",
                         "schema": {
-                            "$ref": "#/definitions/handler.ListParams"
+                            "$ref": "#/definitions/httpx.ListParams"
                         }
                     }
                 ],
@@ -15714,7 +15714,7 @@ const docTemplate = `{
                         "name": "body",
                         "in": "body",
                         "schema": {
-                            "$ref": "#/definitions/handler.ListParams"
+                            "$ref": "#/definitions/httpx.ListParams"
                         }
                     }
                 ],
@@ -16027,23 +16027,6 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.ListParams": {
-            "type": "object",
-            "properties": {
-                "end_time": {
-                    "type": "string"
-                },
-                "page": {
-                    "type": "integer"
-                },
-                "page_size": {
-                    "type": "integer"
-                },
-                "start_time": {
-                    "type": "string"
-                }
-            }
-        },
         "handler.PublishCustomPageRequest": {
             "type": "object",
             "properties": {
@@ -16176,6 +16159,23 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "body": {
+                    "type": "string"
+                }
+            }
+        },
+        "httpx.ListParams": {
+            "type": "object",
+            "properties": {
+                "end_time": {
+                    "type": "string"
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "page_size": {
+                    "type": "integer"
+                },
+                "start_time": {
                     "type": "string"
                 }
             }

@@ -8,6 +8,12 @@ package container
 
 import (
 	"context"
+	content "feedchamber/internal/content/service"
+	core "feedchamber/internal/core/service"
+	engagement "feedchamber/internal/engagement/service"
+	growth "feedchamber/internal/growth/service"
+	identity "feedchamber/internal/identity/service"
+	ops "feedchamber/internal/ops/service"
 	"time"
 
 	"feedchamber/internal/config"
@@ -16,7 +22,6 @@ import (
 	"feedchamber/internal/pkg/kvstore"
 	"feedchamber/internal/plugin"
 	"feedchamber/internal/repository"
-	"feedchamber/internal/service"
 	"feedchamber/internal/storage"
 
 	"github.com/sirupsen/logrus"
@@ -42,14 +47,14 @@ type Container struct {
 	Tx db.TransactionManager
 
 	// Shared authorities handed in at startup (see Deps).
-	PermissionSvc service.PermissionService
-	SettingSvc    service.SettingService
-	BannedSvc     service.BannedService
-	SpaceSvc      service.SpaceService
+	PermissionSvc core.PermissionService
+	SettingSvc    core.SettingService
+	BannedSvc     identity.BannedService
+	SpaceSvc      content.SpaceService
 	// SessionSvc is the server-side session authority: Login mints credentials
 	// through it and revocation paths (role change, password change, ban) delete
 	// rows to sign users out.
-	SessionSvc service.SessionStore
+	SessionSvc core.SessionStore
 
 	// Repositories (alphabetical)
 	AdminRepo         repository.AdminRepository
@@ -105,49 +110,49 @@ type Container struct {
 	WebhookRepo   repository.WebhookRepository
 
 	// Services (alphabetical)
-	AdminSvc        service.AdminService
-	AnnouncementSvc service.AnnouncementService
-	AuditLogSvc     service.AuditLogService
-	AuthSvc         service.AuthService
-	BackupSvc       service.BackupService
-	BadgeSvc        service.BadgeService
-	CheckInSvc      service.CheckInService
-	ContentSvc      service.ContentService
-	DigestSvc       service.DigestService
-	DraftSvc        service.DraftService
-	EmailSvc        service.EmailService
-	FavoriteSvc     service.FavoriteService
-	FollowSvc       service.FollowService
-	GateSvc         service.GateService
-	GroupSvc        service.GroupService
-	InviteSvc       service.InviteService
-	LeaderboardSvc  service.LeaderboardService
-	LikeSvc         service.LikeService
-	MFASvc          service.MFAService
-	ModerationSvc   service.ModerationService
-	MotionSvc       service.MotionService
-	NotificationSvc service.NotificationService
-	OAuthSvc        service.OAuthService
-	PMSvc           service.PMService
-	PluginSvc       service.PluginService
-	SlotSvc         service.SlotService
+	AdminSvc        ops.AdminService
+	AnnouncementSvc ops.AnnouncementService
+	AuditLogSvc     core.AuditLogService
+	AuthSvc         identity.AuthService
+	BackupSvc       ops.BackupService
+	BadgeSvc        growth.BadgeService
+	CheckInSvc      growth.CheckInService
+	ContentSvc      content.ContentService
+	DigestSvc       core.DigestService
+	DraftSvc        content.DraftService
+	EmailSvc        core.EmailService
+	FavoriteSvc     engagement.FavoriteService
+	FollowSvc       engagement.FollowService
+	GateSvc         growth.GateService
+	GroupSvc        identity.GroupService
+	InviteSvc       identity.InviteService
+	LeaderboardSvc  growth.LeaderboardService
+	LikeSvc         engagement.LikeService
+	MFASvc          identity.MFAService
+	ModerationSvc   content.ModerationService
+	MotionSvc       ops.MotionService
+	NotificationSvc engagement.NotificationService
+	OAuthSvc        identity.OAuthService
+	PMSvc           engagement.PMService
+	PluginSvc       ops.PluginService
+	SlotSvc         ops.SlotService
 	// PluginHost 托管 Node 子进程插件。New 只构造对象图，不拉起任何进程；
 	// 真正拉起在 Start（runtime.go）。
 	PluginHost   *plugin.Host
-	CustomizeSvc service.CustomizeService
-	MCPServerSvc service.MCPServerService
-	PostSvc      service.PostService
-	ReportSvc    service.ReportService
-	RevisionSvc  service.RevisionService
-	RoleSvc      service.RoleService
-	TagSvc       service.TagService
-	ThemeSvc     service.ThemeService
-	TrustSvc     service.TrustService
-	UploadSvc    service.UploadService
-	UserSvc      service.UserService
-	WatchSvc     service.WatchService
-	UserBlockSvc service.UserBlockService
-	WebhookSvc   service.WebhookService
+	CustomizeSvc ops.CustomizeService
+	MCPServerSvc core.MCPServerService
+	PostSvc      content.PostService
+	ReportSvc    engagement.ReportService
+	RevisionSvc  content.RevisionService
+	RoleSvc      identity.RoleService
+	TagSvc       content.TagService
+	ThemeSvc     ops.ThemeService
+	TrustSvc     growth.TrustService
+	UploadSvc    ops.UploadService
+	UserSvc      identity.UserService
+	WatchSvc     engagement.WatchService
+	UserBlockSvc engagement.UserBlockService
+	WebhookSvc   ops.WebhookService
 }
 
 // New constructs the object graph. Services must be built in dependency order;
@@ -222,39 +227,39 @@ func New(d Deps) *Container {
 	// ── 2. Services (dependency order matters) ────────────────────
 
 	// Leaf services: depend only on repositories or infrastructure.
-	c.InviteSvc = service.NewInviteService(c.InviteRepo)
-	c.RoleSvc = service.NewRoleService(c.RoleRepo)
-	c.DraftSvc = service.NewDraftService(c.DraftRepo)
-	c.ThemeSvc = service.NewThemeService(c.UserPrefRepo)
-	c.LeaderboardSvc = service.NewLeaderboardService(c.UserRepo)
-	c.BadgeSvc = service.NewBadgeService(c.BadgeRepo, c.UserRepo)
-	c.AuditLogSvc = service.NewAuditLogService(c.AuditLogRepo)
-	c.PluginSvc = service.NewPluginService(c.PluginRepo, c.PluginSourceRepo, c.PluginInstallRepo, c.AuditLogSvc, c.PluginVersionRepo)
-	c.SlotSvc = service.NewSlotService(c.SlotRepo, c.AuditLogSvc)
-	c.CustomizeSvc = service.NewCustomizeService(
+	c.InviteSvc = identity.NewInviteService(c.InviteRepo)
+	c.RoleSvc = identity.NewRoleService(c.RoleRepo)
+	c.DraftSvc = content.NewDraftService(c.DraftRepo)
+	c.ThemeSvc = ops.NewThemeService(c.UserPrefRepo)
+	c.LeaderboardSvc = growth.NewLeaderboardService(c.UserRepo)
+	c.BadgeSvc = growth.NewBadgeService(c.BadgeRepo, c.UserRepo)
+	c.AuditLogSvc = core.NewAuditLogService(c.AuditLogRepo)
+	c.PluginSvc = ops.NewPluginService(c.PluginRepo, c.PluginSourceRepo, c.PluginInstallRepo, c.AuditLogSvc, c.PluginVersionRepo)
+	c.SlotSvc = ops.NewSlotService(c.SlotRepo, c.AuditLogSvc)
+	c.CustomizeSvc = ops.NewCustomizeService(
 		c.SnippetRepo, c.ThemeTokenRepo, c.NavItemRepo, c.HomeModuleRepo, c.CustomPageRepo, c.AuditLogSvc, c.Tx)
-	c.MCPServerSvc = service.NewMCPServerService(c.MCPServerRepo, c.AuditLogSvc)
-	c.EmailSvc = service.NewEmailService(c.SettingSvc, d.KV)
-	c.MFASvc = service.NewMFAService(c.UserMFARepo, c.SettingSvc, d.KV)
-	c.UserSvc = service.NewUserService(c.UserRepo, c.SessionSvc, c.PermissionSvc, c.Tx)
-	c.GroupSvc = service.NewGroupService(c.GroupRepo, c.PermissionSvc)
-	c.TrustSvc = service.NewTrustService(c.UserRepo, c.TrustRepo, c.SettingSvc, d.KV)
-	c.GateSvc = service.NewGateService(c.GateRepo, c.UserRepo, c.TrustRepo, d.KV)
-	c.UserBlockSvc = service.NewUserBlockService(c.UserBlockRepo, c.UserRepo)
-	c.FavoriteSvc = service.NewFavoriteService(c.FavoriteRepo, c.PostRepo)
+	c.MCPServerSvc = core.NewMCPServerService(c.MCPServerRepo, c.AuditLogSvc)
+	c.EmailSvc = core.NewEmailService(c.SettingSvc, d.KV)
+	c.MFASvc = identity.NewMFAService(c.UserMFARepo, c.SettingSvc, d.KV)
+	c.UserSvc = identity.NewUserService(c.UserRepo, c.SessionSvc, c.PermissionSvc, c.Tx)
+	c.GroupSvc = identity.NewGroupService(c.GroupRepo, c.PermissionSvc)
+	c.TrustSvc = growth.NewTrustService(c.UserRepo, c.TrustRepo, c.SettingSvc, d.KV)
+	c.GateSvc = growth.NewGateService(c.GateRepo, c.UserRepo, c.TrustRepo, d.KV)
+	c.UserBlockSvc = engagement.NewUserBlockService(c.UserBlockRepo, c.UserRepo)
+	c.FavoriteSvc = engagement.NewFavoriteService(c.FavoriteRepo, c.PostRepo)
 	c.FavoriteSvc.SetTrustService(c.TrustSvc)
-	c.FollowSvc = service.NewFollowService(c.FollowRepo, c.UserRepo, c.EventBus)
-	c.UploadSvc = service.NewUploadService(c.UploadRepo, d.Storage, c.SettingSvc)
-	c.OAuthSvc = service.NewOAuthService(c.UserRepo, c.OAuthRepo, c.SettingSvc, d.KV)
-	c.TagSvc = service.NewTagService(c.TagRepo, c.Tx, d.KV)
-	c.AnnouncementSvc = service.NewAnnouncementService(c.AnnouncementRepo, c.Tx)
-	c.WebhookSvc = service.NewWebhookService(c.WebhookRepo)
-	c.BackupSvc = service.NewBackupService(c.BackupRepo, d.Storage, d.Store, c.SettingSvc)
-	c.RevisionSvc = service.NewRevisionService(c.RevisionRepo, c.PostRepo, c.ContentRepo, c.Tx, c.PermissionSvc)
+	c.FollowSvc = engagement.NewFollowService(c.FollowRepo, c.UserRepo, c.EventBus)
+	c.UploadSvc = ops.NewUploadService(c.UploadRepo, d.Storage, c.SettingSvc)
+	c.OAuthSvc = identity.NewOAuthService(c.UserRepo, c.OAuthRepo, c.SettingSvc, d.KV)
+	c.TagSvc = content.NewTagService(c.TagRepo, c.Tx, d.KV)
+	c.AnnouncementSvc = ops.NewAnnouncementService(c.AnnouncementRepo, c.Tx)
+	c.WebhookSvc = ops.NewWebhookService(c.WebhookRepo)
+	c.BackupSvc = ops.NewBackupService(c.BackupRepo, d.Storage, d.Store, c.SettingSvc)
+	c.RevisionSvc = content.NewRevisionService(c.RevisionRepo, c.PostRepo, c.ContentRepo, c.Tx, c.PermissionSvc)
 
 	// Auth needs most of the above. BindSystemGroupSync hooks group membership
 	// onto role changes afterwards, so Auth stays ignorant of Group.
-	c.AuthSvc = service.NewAuthService(service.AuthServiceDeps{
+	c.AuthSvc = identity.NewAuthService(identity.AuthServiceDeps{
 		Users:    c.UserRepo,
 		Creds:    c.CredentialRepo,
 		Meta:     c.MetaRepo,
@@ -271,20 +276,20 @@ func New(d Deps) *Container {
 		Security: d.Security,
 		Bus:      c.EventBus,
 	})
-	service.BindSystemGroupSync(c.GroupSvc, c.UserSvc, c.AuthSvc)
+	identity.BindSystemGroupSync(c.GroupSvc, c.UserSvc, c.AuthSvc)
 
-	c.NotificationSvc = service.NewNotificationService(c.NotificationRepo, d.KV, c.EmailSvc, c.UserRepo, c.SettingSvc, c.UserBlockSvc)
-	c.PMSvc = service.NewPMService(c.ConversationRepo, c.UserRepo, c.NotificationSvc, c.UserBlockSvc)
+	c.NotificationSvc = engagement.NewNotificationService(c.NotificationRepo, d.KV, c.EmailSvc, c.UserRepo, c.SettingSvc, c.UserBlockSvc)
+	c.PMSvc = engagement.NewPMService(c.ConversationRepo, c.UserRepo, c.NotificationSvc, c.UserBlockSvc)
 
 	// Moderation must exist before Post/Content, which consult it pre-persist.
-	c.ModerationSvc = service.NewModerationService(c.ModerationRepo, c.PostRepo, c.ContentRepo, c.SettingSvc, c.EventBus)
+	c.ModerationSvc = content.NewModerationService(c.ModerationRepo, c.PostRepo, c.ContentRepo, c.SettingSvc, c.EventBus)
 	c.ModerationSvc.SetTrustService(c.TrustSvc)
 	// 外部审核优先走 MCP（P3）；未配置审核用途的 MCP Server 时自动回退 HTTP 契约。
 	c.ModerationSvc.SetMCPServerService(c.MCPServerSvc)
 
-	c.WatchSvc = service.NewWatchService(c.WatchRepo, c.TagRepo, c.EventBus)
+	c.WatchSvc = engagement.NewWatchService(c.WatchRepo, c.TagRepo, c.EventBus)
 
-	c.PostSvc = service.NewPostService(service.PostServiceDeps{
+	c.PostSvc = content.NewPostService(content.PostServiceDeps{
 		Posts:      c.PostRepo,
 		Contents:   c.ContentRepo,
 		TopicReads: c.TopicReadRepo,
@@ -308,7 +313,7 @@ func New(d Deps) *Container {
 	// otherwise be a construction cycle (Trust ← Post ← Trust).
 	c.PostSvc.SetTrustService(c.TrustSvc)
 
-	c.ContentSvc = service.NewContentService(service.ContentServiceDeps{
+	c.ContentSvc = content.NewContentService(content.ContentServiceDeps{
 		Contents:  c.ContentRepo,
 		Posts:     c.PostRepo,
 		Users:     c.UserRepo,
@@ -327,23 +332,23 @@ func New(d Deps) *Container {
 		Bus: c.EventBus,
 	})
 
-	c.LikeSvc = service.NewLikeService(c.LikeRepo, c.ContentRepo, c.PostRepo, c.UserRepo, c.EventBus, c.BadgeSvc)
+	c.LikeSvc = engagement.NewLikeService(c.LikeRepo, c.ContentRepo, c.PostRepo, c.UserRepo, c.EventBus, c.BadgeSvc)
 	c.LikeSvc.SetTrustService(c.TrustSvc)
-	c.CheckInSvc = service.NewCheckInService(c.CheckInRepo, c.UserRepo, c.Tx, c.BadgeSvc)
+	c.CheckInSvc = growth.NewCheckInService(c.CheckInRepo, c.UserRepo, c.Tx, c.BadgeSvc)
 	c.CheckInSvc.SetTrustService(c.TrustSvc)
-	c.ReportSvc = service.NewReportService(c.ReportRepo, c.PostRepo, c.ContentRepo, c.BannedSvc, c.EventBus)
+	c.ReportSvc = engagement.NewReportService(c.ReportRepo, c.PostRepo, c.ContentRepo, c.BannedSvc, c.EventBus)
 	// 举报处置要「删目标走业务链路 + 重算作者 XP」；Post/Content/Trust 都已在上面构造好。
 	if rs, ok := c.ReportSvc.(interface {
-		SetDeleteDeps(service.PostService, service.ContentService, service.TrustService)
+		SetDeleteDeps(content.PostService, content.ContentService, growth.TrustService)
 	}); ok {
 		rs.SetDeleteDeps(c.PostSvc, c.ContentSvc, c.TrustSvc)
 	}
-	c.MotionSvc = service.NewMotionService(
+	c.MotionSvc = ops.NewMotionService(
 		c.MotionRepo, c.PostRepo, c.ContentRepo, c.UserRepo, c.SpaceRepo,
 		c.ReportSvc, c.PermissionSvc, c.BannedSvc, c.EventBus,
 	)
-	c.AdminSvc = service.NewAdminService(c.AdminRepo, c.UserRepo, c.PostRepo, d.KV, c.SessionSvc, c.PermissionSvc, c.Tx)
-	c.DigestSvc = service.NewDigestService(c.UserPrefRepo, c.UserRepo, c.PostRepo, c.WatchRepo, c.EmailSvc, c.SettingSvc)
+	c.AdminSvc = ops.NewAdminService(c.AdminRepo, c.UserRepo, c.PostRepo, d.KV, c.SessionSvc, c.PermissionSvc, c.Tx)
+	c.DigestSvc = core.NewDigestService(c.UserPrefRepo, c.UserRepo, c.PostRepo, c.WatchRepo, c.EmailSvc, c.SettingSvc)
 
 	// 插件宿主：只构造，不启动。OnStatus 落库放到 goroutine 里——
 	// 它在 supervisor 的重启 goroutine 上同步执行，同步写库会拖慢退避节奏。
@@ -375,7 +380,7 @@ func New(d Deps) *Container {
 	c.PluginSvc.SetRuntime(hostRuntime{host: c.PluginHost})
 	// 代码拉取与依赖安装（git clone --depth 1 + npm install --omit=dev）。
 	// 未注入时 Install 只登记，不拉代码。
-	c.PluginSvc.SetFetcher(service.NewExecPluginFetcher())
+	c.PluginSvc.SetFetcher(ops.NewExecPluginFetcher())
 
 	return c
 }

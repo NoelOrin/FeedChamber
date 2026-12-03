@@ -2,6 +2,9 @@ package container
 
 import (
 	"context"
+	content "feedchamber/internal/content/service"
+	core "feedchamber/internal/core/service"
+	identity "feedchamber/internal/identity/service"
 	"sync"
 	"testing"
 
@@ -10,12 +13,11 @@ import (
 	"feedchamber/internal/model"
 	"feedchamber/internal/pkg/testnats"
 	"feedchamber/internal/repository"
-	"feedchamber/internal/service"
 
 	"github.com/stretchr/testify/require"
 )
 
-// recordingSessionStore is a service.SessionStore double that remembers the
+// recordingSessionStore is a core.SessionStore double that remembers the
 // instance the container was handed, so the reuse assertion is meaningful.
 type recordingSessionStore struct {
 	mu     sync.Mutex
@@ -50,15 +52,15 @@ func TestNew_ReusesInjectedServices(t *testing.T) {
 	kv := testnats.NewKVStore(t, "container_test")
 	bus := testnats.NewEventBus(t)
 
-	permSvc := service.NewPermissionService(
+	permSvc := core.NewPermissionService(
 		repository.NewPermissionRepository(store),
 		repository.NewSpaceRolePermissionRepository(store),
 		repository.NewGroupRepository(store),
 		kv,
 	)
-	settingSvc := service.NewSettingService(repository.NewSettingRepository(store), kv)
-	bannedSvc := service.NewBannedService(repository.NewBannedRepository(store), kv, db.NewTransactionManager(store))
-	spaceSvc := service.NewSpaceService(
+	settingSvc := core.NewSettingService(repository.NewSettingRepository(store), kv)
+	bannedSvc := identity.NewBannedService(repository.NewBannedRepository(store), kv, db.NewTransactionManager(store))
+	spaceSvc := content.NewSpaceService(
 		repository.NewSpaceRepository(store),
 		repository.NewPostRepository(store),
 		db.NewTransactionManager(store),
@@ -80,7 +82,7 @@ func TestNew_ReusesInjectedServices(t *testing.T) {
 
 	require.True(t, c.SpaceSvc == spaceSvc,
 		"container must reuse the injected SpaceService, not construct its own")
-	require.True(t, service.SessionStore(sessions) == c.SessionSvc,
+	require.True(t, core.SessionStore(sessions) == c.SessionSvc,
 		"container must reuse the injected session store, not construct its own")
 	require.NotNil(t, c.Tx, "one shared transaction manager must be built")
 }
@@ -95,15 +97,15 @@ func TestContainerNewConstructsPluginHostWithoutSpawning(t *testing.T) {
 	kv := testnats.NewKVStore(t, "container_plugin_test")
 	bus := testnats.NewEventBus(t)
 
-	permSvc := service.NewPermissionService(
+	permSvc := core.NewPermissionService(
 		repository.NewPermissionRepository(store),
 		repository.NewSpaceRolePermissionRepository(store),
 		repository.NewGroupRepository(store),
 		kv,
 	)
-	settingSvc := service.NewSettingService(repository.NewSettingRepository(store), kv)
-	bannedSvc := service.NewBannedService(repository.NewBannedRepository(store), kv, db.NewTransactionManager(store))
-	spaceSvc := service.NewSpaceService(
+	settingSvc := core.NewSettingService(repository.NewSettingRepository(store), kv)
+	bannedSvc := identity.NewBannedService(repository.NewBannedRepository(store), kv, db.NewTransactionManager(store))
+	spaceSvc := content.NewSpaceService(
 		repository.NewSpaceRepository(store),
 		repository.NewPostRepository(store),
 		db.NewTransactionManager(store),

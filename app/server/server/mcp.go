@@ -3,13 +3,13 @@ package server
 import (
 	"context"
 	"errors"
+	core "feedchamber/internal/core/service"
 
 	"feedchamber/internal/container"
 	"feedchamber/internal/mcp"
 	"feedchamber/internal/model"
 	"feedchamber/internal/pkg"
 	"feedchamber/internal/pkg/ratelimit"
-	"feedchamber/internal/service"
 
 	"github.com/sirupsen/logrus"
 )
@@ -18,7 +18,7 @@ import (
 //
 // action 前缀 mcp.tool. 让审计页可以按「MCP 调用」一栏筛出来；detail 里带
 // 成功/失败与结果摘要（见 mcp-server 规范「MCP 调用必须留审计」）。
-type mcpAuditAdapter struct{ svc service.AuditLogService }
+type mcpAuditAdapter struct{ svc core.AuditLogService }
 
 func (a mcpAuditAdapter) RecordToolCall(ctx context.Context, actorID, tool string, ok bool, detail string) error {
 	status := "ok"
@@ -33,7 +33,7 @@ func (a mcpAuditAdapter) RecordToolCall(ctx context.Context, actorID, tool strin
 // 放在 composition root 而不是 container 里，是因为 Enforcer 需要的
 // SettingReader / PermissionChecker / BannedChecker / 限流引擎都是
 // 「网关与中间件共用同一份实例」的组件，它们在这里才齐全。
-func buildMCP(c *container.Container, settings service.SettingService, perms pkg.PermissionChecker,
+func buildMCP(c *container.Container, settings core.SettingService, perms pkg.PermissionChecker,
 	banned pkg.BannedChecker, limiter *ratelimit.Limiter) container.MCPComponents {
 
 	var lookup mcp.APIKeyLookup
@@ -98,7 +98,7 @@ func buildMCP(c *container.Container, settings service.SettingService, perms pkg
 //
 // 编码（负号 = 显式启用写工具）由 mcp.Registry 决定，这一层只负责搬运。
 type mcpToolStateStore struct {
-	settings service.SettingService
+	settings core.SettingService
 }
 
 func (s mcpToolStateStore) SaveToolState(ctx context.Context, raw string) error {

@@ -31,19 +31,41 @@ HTTP Request
           → Database (SQL via GORM：sqlite / mysql / postgres)
 ```
 
+代码按**领域**组织，域内再按层组织。两个维度正交：域决定"业务属于谁"，层决定"技术职责"。
+
+### 领域（业务归属）
+
+域间单向依赖，顺序为 `core → identity → growth → engagement → content → ops`：
+
+| 域 | 目录 | 约定文档 | 职责 |
+|----|------|----------|------|
+| core | `app/server/internal/core` | [core/AGENTS.md](../app/server/internal/core/AGENTS.md) | 设置、权限、会话接口、邮件、审计、出站 MCP 客户端；不依赖任何业务域 |
+| identity | `app/server/internal/identity` | [identity/AGENTS.md](../app/server/internal/identity/AGENTS.md) | 注册登录、MFA、用户、角色、用户组、邀请、禁言、OAuth 消费方 |
+| growth | `app/server/internal/growth` | [growth/AGENTS.md](../app/server/internal/growth/AGENTS.md) | XP/等级、门控规则、版面可见性、签到、徽章、排行榜 |
+| engagement | `app/server/internal/engagement` | [engagement/AGENTS.md](../app/server/internal/engagement/AGENTS.md) | 点赞、收藏、关注、订阅、拉黑、通知、私信、举报 |
+| content | `app/server/internal/content` | [content/AGENTS.md](../app/server/internal/content/AGENTS.md) | 帖子、评论、标签、版面、草稿、修订、审核、@提及 |
+| ops | `app/server/internal/ops` | [ops/AGENTS.md](../app/server/internal/ops/AGENTS.md) | 后台管理、公告、备份、Webhook、插件、动议、自定义、主题、上传、跨域读模型 |
+| app | `app/server/internal/app` | [app/AGENTS.md](../app/server/internal/app/AGENTS.md) | 装配：6 个域聚合体 + `/health` + import 边界门禁 |
+
+每个域内是 `service/`（业务逻辑）+ `handler/`（HTTP 层）+ `deps.go`（本域依赖）+ `handlers.go`（本域聚合）。
+
+### 层与基础设施（技术职责）
+
 | 层 | 目录 | 约定文档 | 职责 |
 |----|------|----------|------|
-| 入口/启动 | `app/server/cmd`、`app/server/server` | [server/AGENTS.md](../app/server/AGENTS.md) | CLI 分发、`Start(env)` 启动主流程、种子数据 |
-| HTTP 层 | `app/server/internal/handler` | [handler/AGENTS.md](../app/server/internal/handler/AGENTS.md) | 参数解析、调用 service、统一 JSON 响应、swag 注解（登出/会话/安全/API Key 不在此层，见网关行） |
-| 业务层 | `app/server/internal/service` | [service/AGENTS.md](../app/server/internal/service/AGENTS.md) | 业务逻辑、权限/所有权校验、返回 AppError |
-| 数据访问层 | `app/server/internal/repository` | [repository/AGENTS.md](../app/server/internal/repository/AGENTS.md) | 接口 + SQL 实现、错误包装 |
-| 模型 | `app/server/internal/model` | [model/AGENTS.md](../app/server/internal/model/AGENTS.md) | 纯数据模型（GORM 标签，无业务） |
+| 入口/启动 | `app/server/cmd`、`app/server/server` | [server/AGENTS.md](../app/server/AGENTS.md) | CLI 分发、`Start(env)` 启动主流程、种子数据、`wiring.go` 逐域装配 |
+| 数据访问层 | `app/server/internal/repository` | [repository/AGENTS.md](../app/server/internal/repository/AGENTS.md) | **共享内核**：接口 + SQL 实现、错误包装，不按域拆分 |
+| 模型 | `app/server/internal/model` | [model/AGENTS.md](../app/server/internal/model/AGENTS.md) | **共享内核**：纯数据模型 + 跨域共享词汇（如 `DarkZoneSlug`），不按域拆分 |
 | 中间件 | `app/server/internal/middleware` | [middleware/AGENTS.md](../app/server/internal/middleware/AGENTS.md) | trace / 日志 / CORS / 限流 / 超时 / 体积 / 维护模式 / 动态登录门控 / 权限码门控——**不解析用户凭证** |
 | 网关层 | `app/server/internal/gateway` | [gateway/AGENTS.md](../app/server/internal/gateway/AGENTS.md) | 凭证解析与会话（`SessionStore`：签发/Lookup/Revoke/Rotate）、API Key、权限映射、限流、安全风控、OAuth 消费方 + 自建 Provider、OIDC SSO |
 | 路由 | `app/server/internal/router` | [router/AGENTS.md](../app/server/internal/router/AGENTS.md) | 所有路由注册（2026-11-11 实测 336 条：300 POST + 36 GET），按域拆 `router.go` + 12 个 `routes_*.go`；数字见 [measured-baseline.md](measured-baseline.md) |
-| 依赖装配 | `app/server/internal/container`、`app/server/internal/handler/handler.go`、`app/server/server/wiring.go` | [container/AGENTS.md](../app/server/internal/container/AGENTS.md) | `New`（纯构造）/`Start`（起 worker）/`Shutdown` 三段；`wiring.go` 映射成 `handler.Deps` |
-| 通用工具 | `app/server/internal/pkg` | [pkg/AGENTS.md](../app/server/internal/pkg/AGENTS.md) | 统一响应、错误码、cookie、分页、KV、限流、事件总线、日志、tracing |
+| 依赖装配 | `app/server/internal/container`、`app/server/internal/app/handler`、`app/server/server/wiring.go` | [container/AGENTS.md](../app/server/internal/container/AGENTS.md) | `New`（纯构造）/`Start`（起 worker）/`Shutdown` 三段；`wiring.go` 映射成各域 `handler.Deps` |
+| 通用工具 | `app/server/internal/pkg` | [pkg/AGENTS.md](../app/server/internal/pkg/AGENTS.md) | 统一响应、错误码、cookie、分页、`httpx`、KV、限流、事件总线、日志、tracing |
 | 基础设施 | `app/server/internal/config`、`db`、`storage`、`mailer`、`metrics` | [metrics/AGENTS.md](../app/server/internal/metrics/AGENTS.md) | 配置、存储抽象、邮件、Prometheus Registry |
+
+> **为什么 `model` / `repository` 不拆域**：`User`、`Post`、`Space` 被几乎每个域引用，`UserRepository` 被 20+ 服务注入。按域拆它们会立刻制造大量"为了用一个类型而反向依赖上层域"的假边，把干净的 DAG 变成网状图。它们是纯数据 + 数据访问接口，符合"共享内核"定义。
+>
+> 域间方向、域内 `service` 不依赖 `handler`、任何 `handler` 不碰 `repository`/`db`——三条都由 `app/server/internal/app/importboundary_test.go` 强制执行。
 
 > 命名提醒：`app/server/internal/pkg`（通用工具 + 基础设施子包）现已是唯一的 `pkg` 目录。`app/server/pkg` 曾是"模块外候选包"目录：网关层原在 `app/server/pkg/gateway`，2026-10-14 迁入 `app/server/internal/gateway`——它的两个消费者（`server/iris.go`、`internal/router`）都在模块内，放在 `pkg/` 只换来"是否对外共享"的误读；最后一个住户 `pkg/jwt` 也于 2026-10-18 整包删除（OAuth2/OIDC access token 改 opaque，JWT 只剩 OIDC `id_token`），该目录现为空且不再被版本控制跟踪，两处同名不同物的混淆随之消失。
 

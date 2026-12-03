@@ -193,7 +193,7 @@
 
 ## 浏览记录 / 续读位置（2026-11-09）
 
-新增 `routes_history.go` 段函数 `historyRoutes()`：`POST /history/list`、`/history/clear`、`/history/{postId}/delete` 三条 protected；`routes_content.go` 的 `/posts` Party 追加 `POST /{id}/view`（`h.Post.RecordView`，与 `/{id}/read` 分途）。规范见 `openspec/changes/2026-11-09-browse-history-read-position/`。
+新增 `routes_history.go` 段函数 `historyRoutes()`：`POST /history/list`、`/history/clear`、`/history/{postId}/delete` 三条 protected；`routes_content.go` 的 `/posts` Party 追加 `POST /{id}/view`（`h.Content.Post.RecordView`，与 `/{id}/read` 分途）。规范见 `openspec/changes/2026-11-09-browse-history-read-position/`。
 
 - **固定段先于参数段**：`/list`、`/clear` MUST 排在 `/{postId}/delete` 之前，否则 `{postId}` 会吞掉固定段（本包既有硬约束，见「顺序为什么是硬约束」）。
 - **插入位置是语义**：`Register` 里 `r.historyRoutes()` 紧跟 `r.postRoutes()`（在 `engagementRoutes` 之前）——它是帖子读取面的第 7 个出口，与 `postRoutes` 共用同一份可见性谓词与 `topic_read_states`，放一起才便于一起被读到；不要挪到文件末尾或别的域段之后。新段只挂路由，无 `Use(gw.*)`。
@@ -237,3 +237,13 @@ Iris DI 真正的适用场景是 handler 多、依赖按请求动态构造；本
 启动时静态构造，已是依赖关系最简形态。
 
 > 若将来重提此方案，直接读上面 5 条硬约束即可，不必重新验证。
+
+## handler 引用形状（2026-11-09 起）
+
+路由层看到的不再是扁平聚合体，而是按域分组的 `h.<Domain>.<Name>`：
+`h.Core.Permission` / `h.Identity.Auth` / `h.Growth.Trust` / `h.Engagement.Like` / `h.Content.Post` / `h.Ops.Customize`。
+
+跨域读模型（用户公开主页 `GetPublicProfile`、管理员设级 `UpdateTrustLevel`）挂在 `h.Ops.Profile`：
+它们必须同时触达 identity + engagement + growth，归属最低序号的 identity 会形成域间环。
+
+新增路由时 MUST 保持既有注册顺序（固定路径先于参数路径），并且 `routes_*.go` 里禁止出现 `Use(gw.`（由 `middleware_chain_test.go` 源码扫描钉住）。

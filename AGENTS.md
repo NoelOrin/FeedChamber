@@ -20,89 +20,24 @@ app/server/
 │   ├── wiring.go              # container → handler.Deps 的映射（「HTTP 层依赖什么」一处读完）
 │   └── migrate.go             # 存量库升级（trust_level 数值化 / total_xp 回填 / visibility）
 ├── internal/
-│   ├── config/                # 环境变量加载 (PORT/DB_TYPE/DB_DSN/Storage)
-│   ├── db/                    # 数据库抽象层
-│   │   ├── db.go              #   Store 接口 + 工厂 (sqlite/mysql/postgres)
-│   │   └── sql.go             #   GORM 实现
-│   ├── model/                 # 纯数据模型 (GORM 标签，无业务)
-│   │   ├── user.go role.go permission.go
-│   │   ├── post.go content.go tag.go space.go
-│   │   ├── like.go favorite.go follow.go
-│   │   ├── checkin.go upload.go notification.go report.go setting.go
-│   │   ├── announcement.go meta.go moderation.go oauth.go
-│   │   ├── trust.go             # XP / 等级 / 连续签到阶梯 / 人工调整
-│   │   ├── gate.go              # 门控规则 / 能力域默认动作
-│   │   └── credential.go banned.go
-│   ├── repository/            # 数据访问层 (每资源一个文件，接口+SQL实现)
-│   │   └── checker_sql.go     #   内容审核检查器 (SQL)
-│   ├── service/               # 业务逻辑层 (接收 repo 接口，返回 *pkg.AppError)
-│   │   ├── *_iface.go         #   接口定义独立于实现
-│   │   └── *.go               #   实现 + 构造函数
-│   ├── handler/               # HTTP 层 (2026-11-11 实测：49 生产文件 / 10879 行，45 个 XxxHandler；7 个测试文件)
-│   │   ├── handler.go         #   Handler 聚合体 + New() 依赖装配 → container
-│   │   ├── ctx.go             #   currentSession/currentUser/currentRole 等上下文工具
-│   │   ├── params.go          #   分页/排序等通用请求解析
-│   │   ├── dashboard.go       #   首页聚合接口
-│   │   ├── moderation.go      #   内容审核 Handler
-│   │   ├── auth.go user.go banned.go announcement.go
-│   │   ├── post.go tag.go content.go space.go
-│   │   ├── like.go favorite.go follow.go watch.go user_block.go
-│   │   ├── upload.go notification.go pm.go report.go checkin.go
-│   │   ├── admin.go setting.go permission.go role.go oauth.go group.go
-│   │   ├── mfa.go invite.go draft.go revision.go trash.go backup.go
-│   │   ├── webhook.go plugin.go badge.go theme.go leaderboard.go
-│   │   └── seo.go realtime.go
-│   │                          #   另有：history.go customize.go mcp_server.go motion.go
-│   │                          #        gate.go trust.go slot.go（共 49 个生产文件）
-│   │                          #   注：登出/会话/安全事件/API Key/OAuth Provider/OIDC 端点
-│   │                          #   在 internal/gateway 内自注册，/metrics 走 9091 独立 listener
-│   ├── gateway/               # 网关层 (2026-11-11 实测：18 生产文件 3918 行 + 13 测试文件)：auth / permission /
-│   │                          #   ratelimit / tracing / OAuth 消费方 / OAuth Provider /
-│   │                          #   OIDC SSO / API Key / session / security，见 §Gateway
-│   ├── middleware/            # 身份确定后的门控与请求基础设施 (10 文件，含 notfound.go 的 404/405 统一信封)
-│   │   ├── auth.go            # AuthGate (站点级动态登录门控) / RequirePermission
-│   │   │                      # RequirePermission (权限码)
-│   │   ├── trace.go           # Trace：建立/沿用 traceparent，必须先于 Logger
-│   │   ├── middleware.go      # CORS / Logger / PathBodyLimit
-│   │   ├── request_timeout.go # 软超时（SSE 跳过）
-│   │   ├── ratelimit.go       # 命名端点的每 IP 预算（调 internal/pkg/ratelimit 引擎）
-│   │   ├── maintenance.go     # MaintenanceGate：维护期只放读类 RPC
-│   │   ├── prometheus.go      # HTTP 指标埋点（路径 ID 段折叠）
-│   │   ├── recovery.go        # Recover：panic → 500 信封（挂在 Logger 之后）
-│   │   └── deps.go            # Deps 五接口（Settings/Space/Perms/Ban/Limiter）
-│   ├── router/router.go       # 所有路由注册
-│   ├── container/container.go # AppContainer 依赖注入聚合
-│   ├── pkg/                   # 通用工具
-│   │   ├── response.go        #   统一响应 Success / HandleError / 分页
-│   │   ├── errors.go          #   ErrCode + AppError + 错误码映射
-│   │   ├── code.go            #   验证码生成
-│   │   ├── settings.go        #   BuildStorageConfig settings→env→default
-│   │   ├── pagination.go      #   分页规范化
-│   │   ├── kvstore/           #   KV 存储抽象 (NATS JetStream)
-│   │   ├── natsembedded/      #   内嵌 nats-server (JetStream)
-│   │   ├── ratelimit/         #   唯一的滑动窗口限流引擎（Check + 键形状 + 指标/日志发出）
-│   │   ├── eventbus/          #   NATS 事件总线
-│   │   └── logger/            #   结构化请求日志
-│   ├── mailer/                # 邮件发送抽象 (smtp/sendgrid/resend/log)
-│   ├── storage/               # 文件存储抽象 (local / S3)
-│   ├── metrics/               # Prometheus 指标注册表 (独立 Registry)
-│   └── mock/                  # 测试替身 (mock user repo 等)
-├── docs/                      # swaggo 生成的 Swagger 文档
-├── db/migrations/             # 手写迁移 SQL (与 AutoMigrate 并存)
-├── Makefile                   # 构建脚本 (含 swag / linux / darwin / windows 等 target)
-├── .air.toml                  # 热重载 (air)
-├── go.mod / go.sum
-└── package.json               # pnpm workspace 集成
-
-app/server/db/            # SQLite 数据库文件目录 (app.db / migrations)
-app/server/uploads/       # 本地上传目录
-
-deploy/                   # 容器编排（仓库根）：docker-compose.yml 默认档 + .cluster.yml + nginx/ + prometheus/ + grafana/ + blackbox/
-
-app/web/                  # Web 前端 (React 19 + vinext App Router；旧 Solid 树已删除，见 git 历史)
-packages/api-client/      # 前端 API 共享包 (类型 + 客户端 + 常量 + 认证工具)
-packages/sse-client/      # 框架无关 SSE 客户端 (Bearer Auth + 自动重连)
-packages/shared-utils/    # 跨前端共享工具函数 (时间格式化 / cx() class合并)
+│   ├── core/                  # 域 T1：setting permission session email audit mcpclient
+│   ├── identity/              # 域 T2：auth mfa totp user role group invite banned oauth
+│   ├── growth/                # 域 T3：trust level gate visibility checkin badge leaderboard
+│   ├── engagement/            # 域 T4：like favorite follow watch block notification pm report
+│   ├── content/               # 域 T5：post content tag space draft revision moderation mention slug
+│   ├── ops/                   # 域 T6：admin announcement backup webhook plugin motion customize
+│   │                          #        theme upload slot profile(+ dashboard seo realtime trash)
+│   ├── app/                   # 装配：6 个域聚合体 + /health + import 边界门禁
+│   ├── gateway/               # 网关层 (auth/permission/ratelimit/OAuth Provider/OIDC/APIKey/session)
+│   ├── middleware/            # 身份确定后的门控与请求基础设施
+│   ├── router/                # 路由注册（router.go + 11 个 routes_*.go）
+│   ├── container/             # 依赖装配（New 纯构造 / Start 起 worker / Shutdown）
+│   ├── model/                 # 共享内核：纯数据模型 + 跨域共享词汇（不拆域）
+│   ├── repository/            # 共享内核：接口 + SQL 实现（不拆域）
+│   ├── config/ db/ storage/ mailer/ metrics/ plugin/ mcp/ authz/ mock/
+│   └── pkg/                   # 通用工具：response errors kvstore eventbus ratelimit tracing
+│                              #        logger ratelimit httpx ssetest
+│                              #   每个域内是 service/ + handler/ + deps.go + handlers.go
 ```
 
 ## 开发架构
@@ -199,36 +134,37 @@ func NewUserRepository(store db.Store) UserRepository {
 添加新功能需改动的文件（后端）：
 1. `internal/model/xxx.go` — 数据模型（优先使用 `NewXxx()` 构造函数）
 2. `internal/repository/xxx.go` — 接口 + SQL 实现（`WrapDBErr` 统一错误）
-3. `internal/service/xxx_iface.go` + `internal/service/xxx.go` — 业务逻辑（返回 `*pkg.AppError`）
-4. `internal/handler/xxx.go` — HTTP handler + swag 注解
-5. `internal/handler/handler.go` — Handler struct 添加字段，New() 中注册
-6. `internal/router/router.go` — 添加路由
-7. `server/iris.go` — AutoMigrate 添加模型
+3. `internal/<domain>/service/xxx_iface.go` + `xxx.go` — 业务逻辑（返回 `*pkg.AppError`）。域归属由实测依赖决定，见 `openspec/specs/module-conventions` 的「模块归属域」
+4. `internal/<domain>/handler/xxx.go` — HTTP handler + swag 注解
+5. `internal/<domain>/handler/handlers.go` + `deps.go` — 域聚合体加字段、域依赖清单加服务
+6. `server/wiring.go` — 把容器里的服务填进该域 `Deps`（漏接线是编译错误）
+7. `internal/router/routes_<域>.go` — 添加路由
+8. `server/iris.go` — AutoMigrate 添加模型
 8. 种子数据按类型分流：**权限码 → `internal/model/permission.go` 的 `DefaultPermissions` + `internal/gateway/permission.go` 的 `initRouteMap`**；角色 → `server/iris.go` 的 `seedRoles`；系统设置 → `model.DefaultSettings`；mock/默认配置/重灌帖子 → `server/seed.go`（旧版笼统写「seed.go」会让人把权限码改到不生效的地方）
-9. `internal/container/container.go` — 新 repo/service 的构造与顺序；若它起后台任务或订阅事件，改 `runtime.go` 的 `Start`
+10. `internal/container/container.go` — 新 repo/service 的构造与顺序；若它起后台任务或订阅事件，改 `runtime.go` 的 `Start`
 
 添加新 API（前端）：
-10. `packages/api-client/src/types.ts` — 类型定义
-11. `packages/api-client/src/services/xxx.ts` — API service 模块
-12. `packages/api-client/src/constants.ts` — 若有新的权限码/设置 key
-13. `app/web/app/(app)/…` + `app/web/components/<domain>/` — Web 页面与组件（App Router）
-14. `app/web/app/admin/<route>/page.tsx` — 后台管理页面（DataTable/Descriptions + useQuery，直接调 `@feedchamber/api-client`；新建目录即新增 `/admin/<route>` 路由，菜单在 `app/web/components/admin/layout/admin-shell.tsx` 的 `menuItems` 登记，权限码在 `app/web/lib/admin/auth/route-access.ts` 登记）
+11. `packages/api-client/src/types.ts` — 类型定义
+12. `packages/api-client/src/services/xxx.ts` — API service 模块
+13. `packages/api-client/src/constants.ts` — 若有新的权限码/设置 key
+14. `app/web/app/(app)/…` + `app/web/components/<domain>/` — Web 页面与组件（App Router）
+15. `app/web/app/admin/<route>/page.tsx` — 后台管理页面（DataTable/Descriptions + useQuery，直接调 `@feedchamber/api-client`；新建目录即新增 `/admin/<route>` 路由，菜单在 `app/web/components/admin/layout/admin-shell.tsx` 的 `menuItems` 登记，权限码在 `app/web/lib/admin/auth/route-access.ts` 登记）
 
 ## 模块说明
 
-### Auth — 认证 (`handler/auth.go`, `service/auth.go`)
+### Auth — 认证 (`internal/identity/handler/auth.go`, `internal/identity/service/auth.go`)
 注册、登录、会话管理、密码变更。登录签发**服务端会话**：凭证是 64 位十六进制 sid，写入 HttpOnly `master_session` cookie，同时允许用 `Authorization: Bearer <sid>` 携带；sid 对应 `user_sessions` 表行 + KV `sess:<sid>` read-through 缓存。没有 token 黑名单——"凭证是否有效"等价于"会话行是否存在"，登出/改密/改角色/封号都直接删行。`/auth/refresh` 是单用轮换：签发新 sid 并立即作废旧 sid，Bearer 客户端必须采纳响应里的新 `access_token`。bcrypt cost 与密码最小长度通过 settings 表动态配置。支持邮箱验证码流程（forgot/reset_password_by_code/first_change_password），`FirstChangePassword` 通过 meta 表 KV 标记首次改密。用户登录态与对外 OAuth/OIDC 的 access token 都已是 opaque：前者是服务端会话 sid，后者是 `of_at_` + 32 字节随机串（服务端只存 SHA-256 hex 于 `oauth_tokens.access_token`，撤销翻 `revoked` 列）。`pkg/jwt` 整包已删除，唯一保留的 JWT 是 OIDC `id_token`（RS256，规范强制；签名私钥 PEM 持久化在 settings `sso_oidc_signing_key`，`kid` 由公钥推导，TTL 走 `sso_id_token_ttl`）。
 
-### User — 用户 (`handler/user.go`, `service/user.go`, `repository/user.go`)
+### User — 用户 (`internal/identity/handler/user.go`, `internal/identity/service/user.go`, `repository/user.go`)
 用户 CRUD、资料编辑 (username/avatar/bio)、角色变更(UpdateRole 吊销该用户全部会话)、禁言/解禁。密码字段 JSON 序列化时隐藏。用户标识统一使用 `User.ID`（ULID），不再使用 `UUID` 字段。
 
-### Banned — 禁言 (`handler/banned.go`, `service/banned.go`, `repository/banned.go`)
+### Banned — 禁言 (`internal/identity/handler/banned.go`, `internal/identity/service/banned.go`, `repository/banned.go`)
 全局/版面两级禁言管理，支持指定禁言时长（永久或临时）。两套独立机制：role="ban"（封号，Login 拦截）+ Banned 表（操作层面禁言，网关 banCheck 拦截写操作）。封号时 `UpdateRole` 自动吊销该用户全部会话。用户标识通过 `resolveUserID()` 统一解析（支持 ID 或 UUID 输入）。
 
-### Post — 帖子 (`handler/post.go`, `service/post.go`, `repository/post.go`)
+### Post — 帖子 (`internal/content/handler/post.go`, `internal/content/service/post.go`, `repository/post.go`)
 帖子 CRUD、搜索、浏览计数、批量查询（ListByIDs）。R-06b 方案下 `Update/Delete` 走 service 层所有权检查（`post.AuthorID == actorID || hasPerm`），router 权限门仅为 `PermPostCreate`。发帖的初始状态由系统设置 **`moderation_mode`** 决定：`off` 不审核 / `async` 发布后异步审核（**默认**，命中转人工）/ `external` 发布前调外部审核服务 / `manual` 全部人工；后台入口在「设置 → 内容」与 `/admin/moderation` 顶部卡片，规范见 `openspec/changes/2026-10-29-post-moderation-modes/`。
 
-### Content — 评论 (`handler/content.go`, `service/content.go`, `repository/content.go`)
+### Content — 评论 (`internal/content/handler/content.go`, `internal/content/service/content.go`, `repository/content.go`)
 帖子评论 CRUD，支持 parentId 嵌套。R-06b 方案下 `Update/Delete` 走 service 层所有权检查。`AdminDelete` 供管理员后台直接删除。
 
 ### Reading history / 续读位置 (`model/topic_read.go`, `repository/topic_read*.go`, `service/post.go`, `handler/history.go`, `router/routes_history.go`)
@@ -237,25 +173,25 @@ func NewUserRepository(store db.Store) UserRepository {
 ### Tag — 标签 (`model/tag.go`, `handler/tag.go`, `service/tag.go`, `repository/tag.go`)
 标签系统，帖子多对多关联。通过 SetPostTags 按名称批量设置标签（不存在则自动创建）。
 
-### Like — 点赞 (`model/like.go`, `handler/like.go`, `service/like.go`, `repository/like.go`)
+### Like — 点赞 (`model/like.go`, `internal/engagement/handler/like.go`, `internal/engagement/service/like.go`, `repository/like.go`)
 帖子/评论点赞 toggle 模式。toggle 后同步更新 `Content.LikeCount` 计数器字段。
 
-### Favorite — 收藏 (`model/favorite.go`, `handler/favorite.go`, `service/favorite.go`, `repository/favorite.go`)
+### Favorite — 收藏 (`model/favorite.go`, `internal/engagement/handler/favorite.go`, `internal/engagement/service/favorite.go`, `repository/favorite.go`)
 帖子收藏 toggle 模式，支持按用户列出收藏列表。toggle 后同步更新 `Post.FavoriteCount`。
 
-### Follow — 关注 (`model/follow.go`, `handler/follow.go`, `service/follow.go`, `repository/follow.go`)
+### Follow — 关注 (`model/follow.go`, `internal/engagement/handler/follow.go`, `internal/engagement/service/follow.go`, `repository/follow.go`)
 用户关注系统，路由用 `/users/{userId}` (复数)，与 `/user` (单数) 区分。禁止自关注。
 
-### Role — 角色 (`handler/role.go`, `repository/role.go`)
+### Role — 角色 (`internal/identity/handler/role.go`, `repository/role.go`)
 角色 CRUD + 进程级缓存。默认角色：admin、moderator、user、ban。R-02 已增加删除保护（内置角色不可删、有用户分配不可删、级联清理关联权限）。
 
-### Permission — 权限 (`model/permission.go`, `handler/permission.go`, `service/permission.go`, `repository/permission.go`)
+### Permission — 权限 (`model/permission.go`, `internal/core/handler/permission.go`, `internal/core/service/permission.go`, `repository/permission.go`)
 权限定义 + 角色-权限映射。PermissionService 维护内存缓存，启动时从 DB 加载。R-04 已实现幂等 seed（alreadySeeded 元标记门控，重启不覆盖自定义权限）。R-07 已实现 kvstore Pub/Sub 多实例缓存同步。
 
-### Upload — 上传 (`model/upload.go`, `handler/upload.go`, `service/upload.go`, `repository/upload.go`, `storage/`)
+### Upload — 上传 (`model/upload.go`, `internal/ops/handler/upload.go`, `internal/ops/service/upload.go`, `repository/upload.go`, `storage/`)
 文件上传抽象层，支持本地存储和 S3。提供预签名签名、上传确认、文件列表和删除。
 
-### Notification — 通知 (`model/notification.go`, `handler/notification.go`, `service/notification.go`, `repository/notification.go`)
+### Notification — 通知 (`model/notification.go`, `internal/engagement/handler/notification.go`, `internal/engagement/service/notification.go`, `repository/notification.go`)
 用户通知系统，支持列表（按 type / read 服务端筛选）、未读计数、标记已读、批量标记已读和删除。`/stream` 端点以 SSE 方式推送未读数，前端通过 `@feedchamber/sse-client` 的 `SSEClient` 订阅（自动重连 + token 刷新），深链映射的唯一出口是 `app/web/lib/notification-target.ts`。未读计数使用 KV Store 缓存，实时更新无需查 DB。
 
 几条容易改坏的性质：
@@ -264,19 +200,19 @@ func NewUserRepository(store db.Store) UserRepository {
 - **未读缓存 TTL 要能与 DB 对账**。`CountUnread`（`Get`）判 5min TTL 并回源 DB，而 `IncrBy` 读 JetStream 原值、不判 TTL；`Create` 落库前必须先 `CountUnread` 校准，否则 TTL 到期且无人读过时「过期脏值 +1」会被推给 SSE 客户端。
 - **异步链路不阻塞、丢弃可见**。`NotifDispatcher.enqueue` 与 EventBus `enqueue` 都用非阻塞入队，队列满时丢弃并记指标 + warn 日志（分别是 `feedchamber_notif_dispatcher_dropped_total` / `feedchamber_eventbus_dropped_total`），慢 DB/KV 不得拖住共用的 EventBus worker。
 
-### Report — 举报 (`model/report.go`, `handler/report.go`, `service/report.go`, `repository/report.go`)
+### Report — 举报 (`model/report.go`, `internal/engagement/handler/report.go`, `internal/engagement/service/report.go`, `repository/report.go`)
 内容举报系统，支持创建、列表和状态更新（待处理/已处理/已关闭）。
 
-### Admin — 管理 (`handler/admin.go`, `service/admin.go`, `repository/admin.go`)
+### Admin — 管理 (`internal/ops/handler/admin.go`, `internal/ops/service/admin.go`, `repository/admin.go`)
 管理员统计、搜索、用户活动记录、批量操作（delete/set_role/pin/lock）。搜索支持各实体独立分页（`EntitySearchResult[T]` 泛型结构）。
 
-### Setting — 设置 (`model/setting.go`, `handler/setting.go`, `service/setting.go`, `repository/setting.go`)
+### Setting — 设置 (`model/setting.go`, `internal/core/handler/setting.go`, `internal/core/service/setting.go`, `repository/setting.go`)
 系统设置管理，支持公开设置读取、所有设置获取、单个设置读写、批量设置。S3 配置统一以 settings 表为唯一可信来源（H-04 修复）。
 
 ### Space — 版面 (`model/space.go`, `handler/space.go`, `service/space.go`, `repository/space.go`)
 社区版面系统，**取代原 Category 分类模块**，扩展为带图标、slug、排序、启禁状态的树形版面体系。支持树形/扁平/祖先/后代/面包屑等查询，帖子关联 space_id，列表接口支持 spaceName 筛选。后台 `/admin/spaces` 提供版面管理 CRUD 页面（与前台同一个 `app/web` 工程）。删除前检查关联帖子。
 
-### Check-in — 签到 (`model/checkin.go`, `handler/checkin.go`, `service/checkin.go`, `repository/checkin.go`)
+### Check-in — 签到 (`model/checkin.go`, `internal/growth/handler/checkin.go`, `internal/growth/service/checkin.go`, `repository/checkin.go`)
 每日签到系统，支持签到、获取状态（今日是否签到、连续签到天数、最大连续天数、总积分）、按月查询历史记录。每天限签一次，数据库复合唯一索引防并发重复签到。签到**不再**直写积分与等级：`check_ins` 只是 XP 聚合的输入（`checkin_count` + 连续里程碑），由 `TrustService.Recompute` 统一刷新快照。
 
 ### Trust / XP — 成长体系 (`model/trust.go`, `service/trust_level.go`, `repository/trust.go`, `handler/trust.go`)
@@ -287,14 +223,14 @@ XP 是**行为聚合**而不是累加计数器：`total_xp = Σ(指标计数 × 
 - **门控规则引擎**：`gate_rules(priority, domain, conditions JSON, action)` + `gate_domain_defaults`，谓词集固定（等级/XP/版面/标签/作者等级/是否作者/游客/邮箱验证/封禁/暗区/外链/窗口指标），动作仅 `allow|deny|require_review|rate_limit`；按优先级降序首个命中，无命中走域默认；配置快照 + `gate:sync` Pub/Sub 失效，命中写带 trace 的日志，后台 `/admin/gates` 支持 CRUD、域默认与「以用户试算」。发帖/评论（含正文外链）/外链已接管，`trust_tl0_*` 旧门删除。
 - **后台**：`/admin/levels`、`/admin/xp-rules`（P1）、`/admin/gates`（P3）；版面管理页可配可见性；用户详情「成长」页展示 XP 分解与人工调整。权限码 `level:manage` / `gate:manage`。
 
-### Announcement — 公告 (`model/announcement.go`, `handler/announcement.go`, `service/announcement.go`, `repository/announcement.go`)
+### Announcement — 公告 (`model/announcement.go`, `internal/ops/handler/announcement.go`, `internal/ops/service/announcement.go`, `repository/announcement.go`)
 公告系统，支持 markdown 内容、草稿/发布状态、置顶排序、过期时间、浏览计数。显示组件类型：toast(1)/alert(2)/modal(3)。
 
-### OAuth — 社交登录 (`handler/oauth.go`, `service/oauth.go`, `repository/oauth.go`)
+### OAuth — 社交登录 (`internal/identity/handler/oauth.go`, `internal/identity/service/oauth.go`, `repository/oauth.go`)
 多提供商 OAuth2 登录/绑定功能。消费方支持 Google、GitHub、Discord（settings 另含 QQ/WeChat/Weibo 开关）。Callback 使用 KV Store 存 CSRF state，已验证的 LinkAccount 跳过 state 校验。支持 RefreshToken 透传存储。服务端同时可作为 OAuth 2.0 Provider 与 OIDC SSO IdP，见下节网关层。
 
-### Email — 邮件 (`mailer/`, `service/email.go`)
-邮件发送抽象层，支持 SMTP/SendGrid/Resend/Log 四种实现。用于邮箱验证码流程（forgot/reset_password_by_code）与通知/周报（`service/digest.go` 周报 ticker）。
+### Email — 邮件 (`mailer/`, `internal/core/service/email.go`)
+邮件发送抽象层，支持 SMTP/SendGrid/Resend/Log 四种实现。用于邮箱验证码流程（forgot/reset_password_by_code）与通知/周报（`internal/core/service/digest.go` 周报 ticker）。
 
 ### Gateway — 网关层 (`internal/gateway/`)
 请求流水线里的认证与授权子系统（2026-10-14 由 `pkg/gateway` 迁入 `internal/`：它只被 `server/iris.go` 与 `internal/router` 消费，从未对外共享，放在 `pkg/` 只换来 `internal/pkg` vs `pkg/` 的命名混淆）。用 `Deps`（`SettingService SettingReader` / `Perms PermissionChecker` / `Ban BanChecker` / `KV kvstore.Store` / `DB *gorm.DB`）与业务解耦，聚合以下子组件。`Deps` 由 `server/iris.go` 一次构造并复用给 SessionStore / SecurityManager / Gateway 三个组件；`KV` 此前声明为 `any`（号称避免直接依赖，实际是同包早已 import kvstore），其代价是每个消费点做一次运行时断言、接错线时静默降级成"限流关闭/无会话"，现为具体类型。
@@ -309,31 +245,31 @@ XP 是**行为聚合**而不是累加计数器：`total_xp = Σ(指标计数 × 
 
 流水线入口：`Preflight()`（trace + 全局 IP 限流 + 可选会话解析，挂 v1）与 `Enforce()`（必需凭证 + ban/权限/安全/会话跟踪，挂 protected）。两段按 ctx 上的 stage 标记幂等，重复挂载不会二次计数。（此前的组合入口 `Handler()` 已于 2026-10-27 删除：生产只用这两段，它只剩测试在调用。）
 
-### MFA — 多因素认证 (`handler/mfa.go`, `service/mfa.go`, `service/totp.go`)
+### MFA — 多因素认证 (`internal/identity/handler/mfa.go`, `internal/identity/service/mfa.go`, `internal/identity/service/totp.go`)
 TOTP 绑定/启用/禁用 + 备份码重生成；登录时 `/auth/mfa/verify` 校验。开关走 settings（`mfa_totp_enabled` 等）。
 
-### PM — 私信 (`handler/pm.go`, `service/pm.go`, `model/conversation.go`)
+### PM — 私信 (`internal/engagement/handler/pm.go`, `internal/engagement/service/pm.go`, `model/conversation.go`)
 会话列表 / 创建会话 / 消息列表 / 发消息 / 标记已读；发送受 `UserBlock` 与限流约束。
 
-### Group — 用户组 (`handler/group.go`, `service/group.go`)
-用户组 CRUD + 成员 + 组权限同步；默认系统组随角色 seed（`DefaultSystemGroups`）。等级与信任门槛见上文 **Trust / XP**（旧的 `service/trust.go` 与 `StartDailyPromotionTicker` 已删除，等级由 `StartDailyRecomputeTicker` 每日重算）。
+### Group — 用户组 (`internal/identity/handler/group.go`, `internal/identity/service/group.go`)
+用户组 CRUD + 成员 + 组权限同步；默认系统组随角色 seed（`DefaultSystemGroups`）。等级与信任门槛见上文 **Trust / XP**（旧的 `internal/growth/service/trust.go` 与 `StartDailyPromotionTicker` 已删除，等级由 `StartDailyRecomputeTicker` 每日重算）。
 
-### Webhook (`handler/webhook.go`, `service/webhook.go`, `model/webhook.go`)
+### Webhook (`internal/ops/handler/webhook.go`, `internal/ops/service/webhook.go`, `model/webhook.go`)
 订阅事件总线，投递记录 + 重投（后台 worker，`StartWorker`）+ ping 测试。
 
-### Invite — 邀请注册 (`handler/invite.go`, `service/invite.go`)
+### Invite — 邀请注册 (`internal/identity/handler/invite.go`, `internal/identity/service/invite.go`)
 邀请码 CRUD；注册模式支持开放 / 审批（`pending_user` 角色）/ 邀请。
 
-### Draft / Revision / Trash (`handler/draft.go`, `revision.go`, `trash.go`)
+### Draft / Revision / Trash (`internal/content/handler/draft.go`, `revision.go`, `trash.go`)
 草稿保存/列表/删除；帖子与评论的修订历史列表/恢复；回收站列表/恢复（软删除）。
 
-### Badge / Leaderboard (`handler/badge.go`, `leaderboard.go`)
+### Badge / Leaderboard (`internal/growth/handler/badge.go`, `leaderboard.go`)
 徽章默认集 seed、按用户查询；排行榜（积分榜读 `total_xp`、签到榜 `total_checkins`、发帖榜 `post_count`；`total_points` 别名已下线）。旧的 `service/points.go`（`awardPoints` / `trustLevelForPoints`）已删除，积分唯一来源见 **Trust / XP**。
 
-### Watch / UserBlock (`handler/watch.go`, `user_block.go`)
+### Watch / UserBlock (`internal/engagement/handler/watch.go`, `user_block.go`)
 主题订阅（回复/点赞事件通知）；用户拉黑（影响私信与互动）。
 
-### Backup / Plugin / Theme / SEO / Realtime (`handler/backup.go`, `plugin.go`, `theme.go`, `seo.go`, `realtime.go`)
+### Backup / Plugin / Theme / SEO / Realtime (`internal/ops/handler/backup.go`, `plugin.go`, `theme.go`, `seo.go`, `realtime.go`)
 备份创建/列表/下载/恢复/清理（`cmd backup.go` 亦可 CLI 触发）；插件为 v2 子进程插件（`internal/plugin/`：Node 子进程 + stdio JSON-RPC + 语义钩子 + 宿主 API，后台 `/admin/plugins` 管来源审批 / manifest 安装 / 启停 / 卸载 / 运行状态）；主题偏好（用户级）；通用 SSE。
 
 > 2026-11-05：后台管理动作已接通运行时（`service.SetRuntime` + `container` 的 `APIDepsFor` 装配），装 / 启 / 停 / 删会真正拉起或停止插件进程；此前「仅声明式元数据、无执行扩展点」的表述已过时。
@@ -537,7 +473,7 @@ open http://localhost:8080/swagger/
 
 <!-- 由 `node scripts/check-agents-docs.mjs --write-index` 生成，请勿手改。 -->
 
-共 46 个模块文档。改动某模块的代码时，必须在同一次变更内更新它的 AGENTS.md（CI 会阻断）。
+共 51 个模块文档。改动某模块的代码时，必须在同一次变更内更新它的 AGENTS.md（CI 会阻断）。
 
 | 模块目录 | 文档 | 标题 |
 |----------|------|------|
@@ -545,23 +481,28 @@ open http://localhost:8080/swagger/
 | `app/docs/` | [AGENTS.md](app/docs/AGENTS.md) | 文档站（`app/docs/`） |
 | `app/server/` | [AGENTS.md](app/server/AGENTS.md) | Server 应用启动 |
 | `app/server/cmd/` | [AGENTS.md](app/server/cmd/AGENTS.md) | Cmd CLI 入口 |
+| `app/server/internal/app/` | [AGENTS.md](app/server/internal/app/AGENTS.md) | App 装配层（`internal/app/`） |
 | `app/server/internal/authz/` | [AGENTS.md](app/server/internal/authz/AGENTS.md) | Authz 权限判定（`internal/authz/`） |
 | `app/server/internal/config/` | [AGENTS.md](app/server/internal/config/AGENTS.md) | Config 配置 |
 | `app/server/internal/container/` | [AGENTS.md](app/server/internal/container/AGENTS.md) | Container 依赖装配 |
+| `app/server/internal/content/` | [AGENTS.md](app/server/internal/content/AGENTS.md) | Domain `content` |
+| `app/server/internal/core/` | [AGENTS.md](app/server/internal/core/AGENTS.md) | Domain `core` |
 | `app/server/internal/db/` | [AGENTS.md](app/server/internal/db/AGENTS.md) | DB 数据库抽象层 |
+| `app/server/internal/engagement/` | [AGENTS.md](app/server/internal/engagement/AGENTS.md) | Domain `engagement` |
 | `app/server/internal/gateway/` | [AGENTS.md](app/server/internal/gateway/AGENTS.md) | Gateway 网关层 |
-| `app/server/internal/handler/` | [AGENTS.md](app/server/internal/handler/AGENTS.md) | Handler 层 |
+| `app/server/internal/growth/` | [AGENTS.md](app/server/internal/growth/AGENTS.md) | Domain `growth` |
+| `app/server/internal/identity/` | [AGENTS.md](app/server/internal/identity/AGENTS.md) | Domain `identity` |
 | `app/server/internal/mailer/` | [AGENTS.md](app/server/internal/mailer/AGENTS.md) | Mailer 邮件发送抽象 |
 | `app/server/internal/mcp/` | [AGENTS.md](app/server/internal/mcp/AGENTS.md) | MCP Server（`internal/mcp/`） |
 | `app/server/internal/metrics/` | [AGENTS.md](app/server/internal/metrics/AGENTS.md) | Metrics Prometheus 指标 |
 | `app/server/internal/middleware/` | [AGENTS.md](app/server/internal/middleware/AGENTS.md) | Middleware 层 |
 | `app/server/internal/mock/` | [AGENTS.md](app/server/internal/mock/AGENTS.md) | Mock 测试替身 |
 | `app/server/internal/model/` | [AGENTS.md](app/server/internal/model/AGENTS.md) | Model 层 |
+| `app/server/internal/ops/` | [AGENTS.md](app/server/internal/ops/AGENTS.md) | Domain `ops` |
 | `app/server/internal/pkg/` | [AGENTS.md](app/server/internal/pkg/AGENTS.md) | Pkg 通用工具包 |
 | `app/server/internal/plugin/` | [AGENTS.md](app/server/internal/plugin/AGENTS.md) | Plugin 子进程插件（`internal/plugin/`） |
 | `app/server/internal/repository/` | [AGENTS.md](app/server/internal/repository/AGENTS.md) | Repository 层 |
 | `app/server/internal/router/` | [AGENTS.md](app/server/internal/router/AGENTS.md) | Router 层 |
-| `app/server/internal/service/` | [AGENTS.md](app/server/internal/service/AGENTS.md) | Service 层 |
 | `app/server/internal/storage/` | [AGENTS.md](app/server/internal/storage/AGENTS.md) | Storage 文件存储抽象 |
 | `app/server/server/` | [AGENTS.md](app/server/server/AGENTS.md) | Server 应用启动 |
 | `app/web/` | [AGENTS.md](app/web/AGENTS.md) | Web 前端 |

@@ -9,7 +9,7 @@
 3. AutoMigrate（注册所有模型）
 4. Seed 种子数据（角色/权限/管理员/设置/元标记）
 5. 构造 PermissionService + SettingService + BannedService + SpaceService
-6. 构造 Container → Handler → Router
+6. 构造 Container → Handler（`wiring.go` 逐域装配）→ Router
 7. 注册 Swagger
 8. 启动 HTTP Server
 
@@ -31,6 +31,7 @@
 |------|------|
 | iris.go | `Start(env)` 主流程 |
 | seed.go | 种子数据（角色、权限、管理员、设置、内容） |
+| wiring.go | 把 container 的服务按域映射进各域 `handler.Deps` 并装配 6 个域聚合体 |
 | seed_spaces.go | 基础版面定义与幂等补齐（`ensureSeedSpaces`） |
 | seed_tags.go | 基础标签定义与幂等补齐（`ensureSeedTags`） |
 

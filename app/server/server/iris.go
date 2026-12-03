@@ -4,6 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	content "feedchamber/internal/content/service"
+	core "feedchamber/internal/core/service"
+	identity "feedchamber/internal/identity/service"
 	"fmt"
 	"net"
 	"net/http"
@@ -27,7 +30,6 @@ import (
 	"feedchamber/internal/pkg/ratelimit"
 	"feedchamber/internal/repository"
 	"feedchamber/internal/router"
-	"feedchamber/internal/service"
 	"feedchamber/internal/storage"
 	"time"
 
@@ -324,7 +326,7 @@ func Start(env Env) {
 	// here and handed to BOTH layers so they share a single authority (M-25).
 	spaceRepo := repository.NewSpaceRepository(store)
 	postRepo := repository.NewPostRepository(store)
-	spaceSvc := service.NewSpaceService(spaceRepo, postRepo, db.NewTransactionManager(store), kvStore)
+	spaceSvc := content.NewSpaceService(spaceRepo, postRepo, db.NewTransactionManager(store), kvStore)
 	// NGA: wire space hierarchy into permission cache for inheritance
 	// compile-time check: PermissionService must implement hierarchy methods
 	if ps, ok := permSvc.(interface {
@@ -344,9 +346,9 @@ func Start(env Env) {
 		logrus.Warn("permission service does not implement hierarchy cache — space inheritance disabled")
 	}
 	if ss, ok := spaceSvc.(interface {
-		SetPermissionCacheUpdater(service.SpacePermissionCacheUpdater)
+		SetPermissionCacheUpdater(core.SpacePermissionCacheUpdater)
 	}); ok {
-		if updater, ok := permSvc.(service.SpacePermissionCacheUpdater); ok {
+		if updater, ok := permSvc.(core.SpacePermissionCacheUpdater); ok {
 			ss.SetPermissionCacheUpdater(updater)
 		} else {
 			logrus.Warn("permission service does not implement SpacePermissionCacheUpdater")
@@ -371,13 +373,13 @@ func Start(env Env) {
 	// row, revoking deletes it, and an unresolved credential is not
 	// authenticated. One instance backs the services, the handlers and the
 	// gateway middleware.
-	var sessions service.SessionStore
+	var sessions core.SessionStore
 	if ss := gateway.NewSessionStore(gwDeps); ss != nil {
 		sessions = ss
 	}
 
 	// SecManager provides brute-force protection for the auth login flow.
-	var secSvc service.SecManager
+	var secSvc identity.SecManager
 	if gwDeps.DB != nil {
 		secSvc = gateway.NewSecurityManager(gwDeps)
 	}
@@ -635,7 +637,7 @@ func roleMappingsEmpty(ctx context.Context, permRepo repository.PermissionReposi
 	return len(all) == 0
 }
 
-func seedPermissions(store db.Store, kv kvstore.Store, metaRepo repository.MetaRepository, alreadySeeded bool) (service.PermissionService, service.SettingService, service.BannedService) {
+func seedPermissions(store db.Store, kv kvstore.Store, metaRepo repository.MetaRepository, alreadySeeded bool) (core.PermissionService, core.SettingService, identity.BannedService) {
 	permRepo := repository.NewPermissionRepository(store)
 	ctx := context.Background()
 
@@ -664,13 +666,13 @@ func seedPermissions(store db.Store, kv kvstore.Store, metaRepo repository.MetaR
 		if err != nil {
 			logrus.Warnf("read applied role-permission codes: %v", err)
 		}
-		applied := service.ParseAppliedCodes(appliedRaw)
+		applied := core.ParseAppliedCodes(appliedRaw)
 		if !found {
 			// 老部署没有这个标记：把当前默认映射视为已应用，只补本次真正新增的码。
-			applied = service.ParseAppliedCodes(strings.Join(allDefaultCodes(), ","))
+			applied = core.ParseAppliedCodes(strings.Join(allDefaultCodes(), ","))
 		}
 
-		perRole, newlyApplied := service.RolePermissionTopUp(model.DefaultRolePermissions, applied)
+		perRole, newlyApplied := core.RolePermissionTopUp(model.DefaultRolePermissions, applied)
 		for roleName, codes := range perRole {
 			added, err := permRepo.EnsureRolePermissions(ctx, roleName, codes)
 			if err != nil {
@@ -683,7 +685,7 @@ func seedPermissions(store db.Store, kv kvstore.Store, metaRepo repository.MetaR
 		}
 		if len(newlyApplied) > 0 {
 			if err := metaRepo.Set(ctx, model.MetaSeededRolePermissionCodes,
-				service.MergeAppliedCodes(applied, newlyApplied)); err != nil {
+				core.MergeAppliedCodes(applied, newlyApplied)); err != nil {
 				logrus.Warnf("persist applied role-permission codes: %v", err)
 			}
 		}
@@ -714,7 +716,7 @@ func seedPermissions(store db.Store, kv kvstore.Store, metaRepo repository.MetaR
 			codes = append(codes, perm.Code)
 		}
 		if err := metaRepo.Set(ctx, model.MetaSeededRolePermissionCodes,
-			strings.Join(service.AllPermissionCodes(codes), ",")); err != nil {
+			strings.Join(core.AllPermissionCodes(codes), ",")); err != nil {
 			logrus.Warnf("persist applied role-permission codes: %v", err)
 		}
 	}
@@ -722,7 +724,7 @@ func seedPermissions(store db.Store, kv kvstore.Store, metaRepo repository.MetaR
 	// Build permission service and load cache
 	spacePermRepo := repository.NewSpaceRolePermissionRepository(store)
 	groupRepo := repository.NewGroupRepository(store)
-	permSvc := service.NewPermissionService(permRepo, spacePermRepo, groupRepo, kv)
+	permSvc := core.NewPermissionService(permRepo, spacePermRepo, groupRepo, kv)
 	if err := permSvc.LoadCache(ctx); err != nil {
 		logrus.Warnf("load permission cache: %v", err)
 	}
@@ -730,11 +732,11 @@ func seedPermissions(store db.Store, kv kvstore.Store, metaRepo repository.MetaR
 
 	// Build setting service
 	settingRepo := repository.NewSettingRepository(store)
-	settingSvc := service.NewSettingService(settingRepo, kv)
+	settingSvc := core.NewSettingService(settingRepo, kv)
 
 	// Build banned service
 	bannedRepo := repository.NewBannedRepository(store)
-	bannedSvc := service.NewBannedService(bannedRepo, kv, db.NewTransactionManager(store))
+	bannedSvc := identity.NewBannedService(bannedRepo, kv, db.NewTransactionManager(store))
 
 	return permSvc, settingSvc, bannedSvc
 }
@@ -746,7 +748,7 @@ func seedPermissions(store db.Store, kv kvstore.Store, metaRepo repository.MetaR
 // 表现为「一切正常、收录为零」。这种静默故障很难从现象倒推，因此在启动时点名。
 //
 // 只告警不阻断：本地开发与内网部署本就不需要 site_url，硬性 Fatal 会让这些场景无法启动。
-func warnIfSiteURLMissing(ctx context.Context, settings service.SettingService) {
+func warnIfSiteURLMissing(ctx context.Context, settings core.SettingService) {
 	fromSettings := pkg.GetSettingOrDefault(ctx, settings, "site_url", "", "")
 	if fromSettings != "" {
 		return

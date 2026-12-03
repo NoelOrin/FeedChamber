@@ -7,6 +7,9 @@
 | 文件/目录 | 说明 |
 |-----------|------|
 | response.go | 统一响应封装 `Success()`, `HandleError()`, `SuccessPaginated()`, `Fail()` |
+| strutil.go | `Truncate()` — 截断外部响应片段进错误信息（跨域共用，故不留在某个域） |
+| httpx/ | 跨域共用的 HTTP 辅助：`CurrentUser`/`CurrentRole`/`RequireUser` 取身份，`ReadListParams`/`ReadTimeRange` 解析分页与时间过滤 |
+| ssetest/ | SSE 测试夹具：假用户注入 + SSE 客户端 + 指标轮询。被 engagement 与 ops 的 stream 测试共用 |
 | errors.go | 错误码系统 `ErrCode`, `AppError`, `errToHTTPStatus` 映射 |
 | id.go | ULID 生成（`ulid.Make()`) |
 | code.go | 加密安全随机数字验证码生成 `GenerateNumericCode(n)` |
