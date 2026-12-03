@@ -52,8 +52,16 @@
 - `ThemeToken` 的身份是 `(token, mode)`（`idx_theme_token_mode` 复合唯一索引）：同一 token 可分别覆盖明亮与暗色，规范要求「同时作用于两种模式或明确指定其一」。
 - `MetaSeededRolePermissionCodes`（`seeded_role_permission_codes`）记录「已应用过的默认权限码」：升级补齐只补新码，管理员撤销的默认权限不会在重启时复活（R-04）。
 
-## 插件安装记录与版本历史（2026-11-05）
+## 插件安装记录与版本历史（2026-11-05，2026-12-03 修订）
 
+- **状态与意图分离**：`plugin_installs.status` 只回答「现在是什么样」（`installed` /
+  `running` / `crashed` / `stopped`），`plugins.enabled` 回答「管理员要什么」。把意图
+  塞进状态列会让「停用后被强杀」「崩溃等待重启」无法表达；恢复判据因此是
+  「`enabled` 且 `status=running`」。
+- **删掉 `PluginStatusStarting`**：进程拉起是同步的，中间态既没有观察窗口也没有
+  消费者，写进去只会让「停在 starting」成为查不出原因的脏数据。
+- **新增 `PluginStatusTransitions` / `CanTransitionPluginStatus`**：合法迁移表，
+  允许自迁移（崩溃回调可能对同一次崩溃触发多次），其余跳转在写入口告警。
 - `plugin_install.go`：`PluginInstall` 增 `Checksum`（插件目录内容 sha256，排除 node_modules/.git）。
 - `plugin_version.go`：`PluginVersion` 是安装/升级/回滚的历史快照（Manifest 原文 + Caps 快照 + Checksum + ActorID + Note）。与 `PluginInstall` 的分工是「当前这一份」vs「历次装过什么」。
 

@@ -191,7 +191,8 @@ func TestRegisterAPIsRejectsUndeclaredCapability(t *testing.T) {
 	posts := &fakePostWriter{}
 	deps := APIDeps{Posts: posts, Audit: &fakeAudit{}}
 
-	caps := CapabilitySet{"posts:read": {}} // 只有读
+	// 只声明了 KV 读，没有 posts:write —— 写类 API 必须被拒。
+	caps := CapabilitySet{CapKVRead: {}}
 	err := invokeAPI(t, caps, deps, "api.posts.setStatus", map[string]string{
 		"post_id": "p1", "status": "pending",
 	})
@@ -243,7 +244,7 @@ func TestLookupAPIFailsClosedWithoutCapabilities(t *testing.T) {
 // 缺失时仍然走了一遍 handler 代码。
 func TestRegisterAPIsDoesNotHandleUndeclaredCapability(t *testing.T) {
 	conn, peer := newPipePairForTest(t)
-	RegisterAPIs(conn, "test-plugin", CapabilitySet{"posts:read": {}}, APIDeps{
+	RegisterAPIs(conn, "test-plugin", CapabilitySet{CapKVRead: {}}, APIDeps{
 		Posts: &fakePostWriter{}, Audit: &fakeAudit{},
 	})
 
@@ -531,10 +532,10 @@ func TestKnownCapabilitiesAreSortedAndKnown(t *testing.T) {
 
 	// 内容与常量逐一对齐：漏登记一个常量，它就无法被任何 manifest 声明。
 	require.Equal(t, []string{
-		CapCommentsRead, CapCommentsWrite,
+		CapCommentsWrite,
 		CapKVRead, CapKVWrite,
 		CapNotifySend,
-		CapPostsRead, CapPostsWrite,
+		CapPostsWrite,
 		CapSlotsWrite,
 		CapUsersRead,
 	}, KnownCapabilities())
@@ -570,7 +571,7 @@ func TestCapabilitySetFromNamesFeedsManifestValidate(t *testing.T) {
 	m, err := ParseManifest([]byte(`{
 		"name":"x","version":"1","protocol_version":"1",
 		"hooks":["post.created"],
-		"capabilities":["posts:read","kv:write"]
+		"capabilities":["posts:write","kv:write"]
 	}`))
 	require.NoError(t, err)
 	require.NoError(t, m.Validate(known), "合法 manifest 必须通过")
@@ -588,14 +589,14 @@ func TestCapabilitySetFromNamesFeedsManifestValidate(t *testing.T) {
 	require.Error(t, m2.Validate(CapabilitySet{}))
 
 	// 未知名字不得混进集合。
-	require.NotContains(t, CapabilitySetFromNames([]string{"posts:read", "posts:teleport"}), "posts:teleport",
+	require.NotContains(t, CapabilitySetFromNames([]string{"posts:write", "posts:teleport"}), "posts:teleport",
 		"CapabilitySetFromNames 不得静默放行未知名字")
-	require.Contains(t, CapabilitySetFromNames([]string{"posts:read", "posts:teleport"}), "posts:read")
+	require.Contains(t, CapabilitySetFromNames([]string{"posts:write", "posts:teleport"}), "posts:write")
 }
 
 // 权限错误必须可被调用方识别（spec：返回权限错误给插件）。
 func TestCapabilityErrorsAreIdentifiable(t *testing.T) {
-	err := invokeAPI(t, CapabilitySet{"posts:read": {}}, APIDeps{Posts: &fakePostWriter{}, Audit: &fakeAudit{}},
+	err := invokeAPI(t, CapabilitySet{CapKVRead: {}}, APIDeps{Posts: &fakePostWriter{}, Audit: &fakeAudit{}},
 		"api.posts.setStatus", map[string]string{"post_id": "p1", "status": "pending"})
 	require.ErrorIs(t, err, ErrCapabilityDenied)
 }
@@ -715,12 +716,12 @@ func TestAuditFieldReferencesExistInParams(t *testing.T) {
 // 反向校验：每个已声明能力都必须被 ≥1 个 API 使用。
 //
 // 重构前只有正向（每个 API 都有已知能力）。缺少反向的后果是真实的：
-// posts:read 与 comments:read 一直是空的——管理员在装机确认页批准它们时，
+// posts:read 与 comments:read 曾经一直是空的——管理员在装机确认页批准它们时，
 // 批准的是一条不存在的能力，插件拿不到任何对应 API。
 //
-// 白名单里的是已知的空能力，待裁定删除还是接上真实 API
-// （见 docs/superpowers/specs/2026-11-06-plugin-capability-config-design.md §5.3）。
-// **这张表只许变短**：新增条目等于给"先声明后实现"开口子。
+// 2026-12-03 已按 §5.3 删除这两条空能力，capabilityWithoutAPI 现在是空表；
+// 本测试因此等价于「每个已知能力都必须被使用」。新增空能力必须同步改
+// TestCapabilityWithoutAPIListIsAccurate 的断言，从而强制进入 review。
 func TestEveryCapabilityUsedByAnAPI(t *testing.T) {
 	used := make(map[string]bool)
 	for _, cap := range apiCapabilities() {
@@ -763,9 +764,10 @@ func TestCapabilityWithoutAPIListIsAccurate(t *testing.T) {
 	for cap := range capabilityWithoutAPI {
 		keys = append(keys, cap)
 	}
-	require.Subset(t,
-		[]string{CapPostsRead, CapCommentsRead}, keys,
-		"capabilityWithoutAPI 只许变短：新增条目必须同步修改本断言并说明理由")
+	// 2026-12-03：posts:read / comments:read 已删除（它们从未有过宿主 API，
+	// 批准它们等于批准一条不存在的权限）。此表必须保持为空；任何新增条目
+	// 都要在这里显式加进上界并说明理由。
+	require.Empty(t, keys, "capabilityWithoutAPI 必须为空：每个已知能力都要被至少一个宿主 API 使用")
 }
 
 // 插件侧的状态枚举字面量与 service 层权威常量必须一致。

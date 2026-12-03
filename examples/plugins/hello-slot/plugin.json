@@ -1,0 +1,10 @@
+{
+	"name": "hello-slot",
+	"version": "1.0.0",
+	"protocol_version": "1",
+	"description": "示例插件：新帖自动打标签并把计数写进侧边栏插槽",
+	"author": "feedchamber",
+	"entry": "index.js",
+	"hooks": ["post.created", "cron.daily"],
+	"capabilities": ["posts:write", "kv:read", "kv:write", "slots:write"]
+}

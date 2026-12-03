@@ -5,7 +5,6 @@ import (
 
 	"feedchamber/internal/pkg/kvstore"
 	"feedchamber/internal/plugin"
-	"feedchamber/internal/repository"
 	"feedchamber/internal/service"
 )
 
@@ -26,12 +25,13 @@ type hostRuntime struct {
 	host *plugin.Host
 }
 
-func (r hostRuntime) StartPlugin(id string, m *plugin.Manifest, caps plugin.CapabilitySet) error {
-	return r.host.StartPlugin(context.Background(), id, m, caps)
+func (r hostRuntime) StartPlugin(id, dir string, m *plugin.Manifest, caps plugin.CapabilitySet) error {
+	return r.host.StartPlugin(context.Background(), id, dir, m, caps)
 }
 
 func (r hostRuntime) StopPlugin(id string) error { return r.host.StopPlugin(id) }
 func (r hostRuntime) Running(id string) bool     { return r.host.Running(id) }
+func (r hostRuntime) Managed(id string) bool     { return r.host.Managed(id) }
 
 // ── 接缝适配器 ──────────────────────────────────────────────────────
 
@@ -69,10 +69,13 @@ func (a commentWriter) SetStatus(ctx context.Context, commentID, status string) 
 	return a.svc.SetStatusForPlugin(ctx, commentID, status)
 }
 
-type userReader struct{ repo repository.UserRepository }
+// userReader 走 UserService 而不是 repository：插件的读能力也必须有
+// 业务入口。直连 repo 会绕过 service 层的存在性判定与后续可能加的
+// 脱敏/审计，而「插件能读到什么」正是能力清单要回答的问题。
+type userReader struct{ svc service.UserService }
 
 func (a userReader) GetLevel(ctx context.Context, userID string) (int, error) {
-	u, err := a.repo.FindByID(ctx, userID)
+	u, err := a.svc.GetByID(ctx, userID)
 	if err != nil {
 		return 0, err
 	}
@@ -80,7 +83,7 @@ func (a userReader) GetLevel(ctx context.Context, userID string) (int, error) {
 }
 
 func (a userReader) GetEmail(ctx context.Context, userID string) (string, error) {
-	u, err := a.repo.FindByID(ctx, userID)
+	u, err := a.svc.GetByID(ctx, userID)
 	if err != nil {
 		return "", err
 	}
@@ -90,8 +93,19 @@ func (a userReader) GetEmail(ctx context.Context, userID string) (string, error)
 type notifier struct{ svc service.NotificationService }
 
 func (a notifier) Send(ctx context.Context, userID, title, body string) error {
+	// 通知表只有一列 Content，标题与正文必须一起进去。
+	// 此前只传了 body，title 被静默丢弃——插件在 API 里声明了 title、
+	// 审计也记了 title，收件人却只看到正文。
+	content := title
+	if body != "" {
+		if content != "" {
+			content += "：" + body
+		} else {
+			content = body
+		}
+	}
 	// 插件发的通知统一用 "plugin" 类型、sender 为空（系统来源）。
-	return a.svc.Create(ctx, userID, "plugin", body, "", "")
+	return a.svc.Create(ctx, userID, "plugin", content, "", "")
 }
 
 type pluginKV struct{ store kvstore.Store }
@@ -135,7 +149,7 @@ func newPluginAPIDeps(c *Container, pluginID string, _ plugin.CapabilitySet) plu
 	return plugin.APIDeps{
 		Posts:         postWriterWithTags{posts: c.PostSvc, tags: c.TagSvc},
 		Comments:      commentWriter{svc: c.ContentSvc},
-		Users:         userReader{repo: c.UserRepo},
+		Users:         userReader{svc: c.UserSvc},
 		Notifications: notifier{svc: c.NotificationSvc},
 		KV:            pluginKV{store: c.KV},
 		Slots:         slotWriter{svc: c.SlotSvc, pluginID: pluginID},

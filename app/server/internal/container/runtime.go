@@ -92,7 +92,9 @@ func (c *Container) resumePlugins(ctx context.Context) error {
 			continue
 		}
 		caps := plugin.CapabilitySetFromNames(in.Capabilities)
-		if sErr := c.PluginHost.StartPlugin(ctx, in.PluginID, m, caps); sErr != nil {
+		// 目录来自安装记录（ListResumable 透传 plugin_installs.dir），不是
+		// HostOptions.PluginRoot —— 否则「显式 dir 安装」的插件重启后指向别处。
+		if sErr := c.PluginHost.StartPlugin(ctx, in.PluginID, in.Dir, m, caps); sErr != nil {
 			logrus.WithError(sErr).Warnf("plugin: 恢复 %s 失败", in.PluginID)
 			continue
 		}

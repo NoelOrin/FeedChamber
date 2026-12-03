@@ -101,7 +101,7 @@ MUST NOT 插进现有审核链中间。
 | `supervisor_test.go` | 内部测试（`package plugin`）：白名单重建/空值跳过/白名单本身无敏感名、退避阶梯、默认值、拉起握手、**子进程 env 端到端**、退避重启与超限停止、**Stop 解开卡死写** |
 | `hooks.go` | **`dispatcher`**（插件注册表 + 钩子分发）：`PluginCaller`、`newDispatcher`、`RegisterPlugin`（收 `*Supervisor`）/`RegisterPluginWithCaller`/`UnregisterPlugin`、`Dispatch`/`dispatchHooks`、`SubscribeEvents`、`Broadcaster`/`TraceBroadcaster` 接缝、`invertHookEvents`、`supervisorCaller` |
 | `hooks_test.go` | 分发契约（内部测试 `package plugin`）：fan-out 全员收到、非订阅者不调用、失败隔离、重复声明去重、摘除、**Dispatch 不阻塞**、**每调用超时**、**不继承调用方取消**、倒排索引、`content.created→comment.created`、**`user.registered` 双发只投一次**（fake + 真 eventbus 两条）、**换代后走新连接**、真实 IPC 往返、并发注册/分发 |
-| `api.go` | **宿主 API**：9 个 capability 常量与白名单、`capabilityWithoutAPI`（空能力白名单，只许变短）、`KnownCapabilities()`（**已排序**）、`IsKnownCapability`、`CapabilitySet`、`CapabilitySetFromNames`、7 个接缝接口（`PostWriter` 等）、`APIDeps`、**`Func`**（解码后的处理函数）、`apiSpecs` 规格表（params + AuditSpec 声明式）、`lookupAPI`（查找即校验）、**`adapt`**（解码→校验→执行→审计，取代旧的 `wrap`）、`RegisterAPIs`、`pluginKVKey`（KV 命名空间） |
+| `api.go` | **宿主 API**：7 个 capability 常量与白名单、`capabilityWithoutAPI`（空能力白名单，必须保持为空）、`KnownCapabilities()`（**已排序**）、`IsKnownCapability`、`CapabilitySet`、`CapabilitySetFromNames`、7 个接缝接口（`PostWriter` 等）、`APIDeps`、**`Func`**（解码后的处理函数）、`apiSpecs` 规格表（params + AuditSpec 声明式）、`lookupAPI`（查找即校验）、**`adapt`**（解码→校验→执行→审计，取代旧的 `wrap`）、`RegisterAPIs`、`pluginKVKey`（KV 命名空间） |
 | `args.go` | **参数声明与解码**：`FieldType`（`FieldString`/`FieldInt`/`FieldObject`/`FieldBool`，零值必须是 `string`）、`Field`（`Name`/`Type`/`Required`/`AllowEmpty`/`NoTrim`/`Enum`/`Desc`）、`Args`（`String` 统一 TrimSpace、`Int`、`Raw`、`Has`）、`decodeArgs`（**全部宿主 API 的唯一解码入口**，原先在 api.go 里重复的取参/校验逻辑已并入这里）。错误文案：必填缺失与坏 JSON 的文案不变；类型错误文案改为「参数类型错误: <字段> 必须是<类型>」；字段名匹配由大小写不敏感改为精确匹配 |
 | `audit.go` | **审计声明**：`AuditScope`（`AuditScopePlain`/`AuditScopePluginKV`）、`AuditSpec`（`Action`/`Target`/`Detail` 是**参数名**，不是第二份 Unmarshal 闭包）、`isZero`、`extract`、`joinArgs` |
 | `schema.go` | **JSON Schema 派生产物**：`schemaType`（对未映射的 `FieldType` panic）、`schemaFor`（由同一份 `[]Field` 生成，空 `Field.Name` panic）、`APISchemas()`（方法名 → schema，序列化失败跳过而非让调用失败） |
@@ -116,7 +116,24 @@ MUST NOT 插进现有审核链中间。
 
 | 文件 | 职责 |
 |------|------|
-| `host.go` | 对外的 `Host`（内嵌 `*dispatcher`）：`NewHostWithOptions`、`StartPlugin`/`StopPlugin`/`StopAll`/`Running`/`Invoke`、`HasAPIDeps`、`HostOptions.OnStatus`（状态落库回调）、`HostOptions.APIDepsFor`（按插件构造宿主 API 依赖）。**不拉起任何进程**——那是 `StartPlugin` 的事 |
+| `host.go` | 对外的 `Host`（内嵌 `*dispatcher`）：`NewHostWithOptions`、`StartPlugin(ctx, id, dir, m, caps)`/`StopPlugin`/`StopAll`/`Running`/`Managed`/`Invoke`、`HasAPIDeps`、`HostOptions.OnStatus`（状态落库回调）、`HostOptions.APIDepsFor`（按插件构造宿主 API 依赖）。**不拉起任何进程**——那是 `StartPlugin` 的事 |
+| `contract.go` | **机器可读契约**：`PluginContract()` 把 `knownHooks` / `hookEvents` / `knownCapabilities` / `apiSpecs` 导出成 JSON，由 `go run main.go plugin-contract` 写到 `packages/plugin-cli/contract.json`。作者侧 CLI 与文档从它派生——此前钩子/能力清单有三份手抄副本，加一条要记得改三处且漏改不报错 |
+
+### `Running` 与 `Managed` 的分工（2026-12-03）
+
+`Running(id)` 只回答「进程现在活着吗」；`Managed(id)` 回答「宿主是否还托管着它」——
+已占位（启动中）、运行中、**崩溃后退避等待重启**，三者都是 true。
+
+这个区分不是命名洁癖，是两个真实缺陷的共同根因：崩溃后进程已死（`Running=false`）但
+supervisor 仍在 map 里，退避结束会自己把新进程拉起来。
+
+| 调用方 | 必须用 | 用错 `Running` 的症状 |
+|--------|--------|------------------------|
+| `StopPlugin` 前的判据（卸载 / 停用） | **Managed** | 卸载成功、几秒后插件自己回来了 |
+| `StartPlugin` 前的判据（启用） | **Managed** | 撞上占位检查返回「已在运行」，管理员无法自愈 |
+
+回归网：`TestSetEnabledStopsDuringBackoffWindow`、`TestUninstallStopsDuringBackoffWindow`、
+`TestSetEnabledSkipsStartWhenAlreadyManaged`（service 层，fake runtime 用 `crash()` 复现该窗口）。
 
 `HasAPIDeps()`（2026-11-05）不是给运行时用的，是给 composition root 的装配断言用：漏接 `APIDepsFor` 时 `RegisterAPIs` 永不执行、9 个 `api.*` 空壳且没有任何现有测试会变红。容器侧由 `plugin_wiring_test.go` 的 `TestNew_WiresPluginHostRuntime` 钉住。真实接缝适配在 `internal/container/plugin_api_deps.go`（本包保持不 import repository / 不持有 gorm）。
 
@@ -621,7 +638,7 @@ handler/subscription map，互不污染——`internal/pkg/eventbus/broadcast_te
 | `TestSupervisorCallerReportsClosedConnection` | 已关闭的连接立刻失败，不空等到 timeout |
 | `TestSupervisorCallerWithoutRunningSupervisor` | supervisor 为 nil / 未 Start 时立刻返回 `errPluginNotRunning` |
 | `TestDispatcherConcurrentDispatchAndRegistration` | 并发分发与注册/摘除无数据竞争（`-race` 下有效）；分发在锁外调用 |
-| `TestRegisterAPIsRejectsUndeclaredCapability` | 只声明 `posts:read` 的插件调 `api.posts.setStatus` 被拒，错误含 `capability`，**service 一次都没被调用** |
+| `TestRegisterAPIsRejectsUndeclaredCapability` | 只声明 `kv:read` 的插件调 `api.posts.setStatus` 被拒，错误含 `capability`，**service 一次都没被调用** |
 | `TestRegisterAPIsAllowsDeclaredCapability` | 声明 `posts:write` 时调用成功，且**恰好一条**审计 |
 | `TestRegisterAPIsDoesNotHandleUndeclaredCapability` | 经**真实 IPC** 调用：未声明能力拿到 capability 错误（不是静默、不是超时） |
 | `TestRegisterAPIHandlesDeclaredCapabilityOverIPC` | 经真实 IPC：已声明能力真的执行并返回 `{"ok":true}`（防「全都不注册」也能让上一条变绿） |
@@ -636,7 +653,7 @@ handler/subscription map，互不污染——`internal/pkg/eventbus/broadcast_te
 | `TestKVCapabilitiesAreIndependent` | `kv:write` 不隐含 `kv:read`，反之亦然 |
 | `TestEveryAPIMethodDeclaresACapability` | 每个 API 都登记了**已知**能力（漏写 cap 会让该 API 不可调，是刻意的 fail-closed） |
 | `TestAPIMethodNamesMatchLookup` | `apiMethodNames()` 与 `lookupAPI` 严格一致；写类清单是其子集；方法名不重复 |
-| `TestKnownCapabilitiesAreSortedAndKnown` | `KnownCapabilities()` **排序**（连取 20 次比对，抓未排序）、内容与 9 个常量逐一对应、重复项为零 |
+| `TestKnownCapabilitiesAreSortedAndKnown` | `KnownCapabilities()` **排序**（连取 20 次比对，抓未排序）、内容与 7 个常量逐一对应、重复项为零 |
 | `TestCapabilitySetFromNamesFeedsManifestValidate` | `CapabilitySet` 能**直接**喂 `Manifest.Validate`；未知能力仍报错；nil/空 knownCaps 仍拒绝 |
 | `TestCapabilityErrorsAreIdentifiable` | 权限拒绝可被 `errors.Is(err, ErrCapabilityDenied)` 识别（插件据此区分「没申请」与「宿主出错」） |
 | `TestAuditTriplesAreExact` | **每个写类规格的审计三元组逐字精确**：表驱动覆盖全部写类，断言 `extract()` 返回的 action/target/detail 与预期完全一致。只查「audit 非零」+「字段名存在」抓不住 Target/Detail 对调、Action 拼错、KV Scope 漏加 |
@@ -646,8 +663,8 @@ handler/subscription map，互不污染——`internal/pkg/eventbus/broadcast_te
 | `TestNoTrimFlagsArePinned` | **`NoTrim` 恰好落在且只落在四个字段上**（`api.kv.get.key`、`api.kv.set.key`/`value`、`api.notifications.send.body`）。删掉 kv 的 `key` 那条，`pluginKVKey` 的空白拒绝被静默绕过 |
 | `TestKVKeyWhitespaceStillRejected` | **端到端行为**：`kv.get`/`kv.set` 对 `" k"` 仍报「空白」错误、存储零调用。与上一条互为声明/行为两层，只钉声明抓不到 `decodeArgs` 里判断被删 |
 | `TestKVSetWithoutValueStoresEmpty` | 省略 `value` 等价于空串（清空这个键是合法语义，重构前就是这样）。把 `value` 加回 `Required` 即红 |
-| `TestEveryCapabilityUsedByAnAPI` | **反向校验**：每个已声明能力都被 ≥1 个 API 使用；空能力必须在 `capabilityWithoutAPI` 白名单里。此前 `posts:read`/`comments:read` 一直是空的，安装确认页批准的是不存在的能力 |
-| `TestCapabilityWithoutAPIListIsAccurate` | 白名单不得含已被使用的能力、不得是幽灵条目；**key set 是 `{posts:read, comments:read}` 的子集**——用 `require.Subset` 而非 `ElementsMatch`，因为收缩无需改测试、扩张必须显式改断言 |
+| `TestEveryCapabilityUsedByAnAPI` | **反向校验**：每个已声明能力都被 ≥1 个 API 使用。`posts:read`/`comments:read` 两条空能力已于 2026-12-03 删除（它们从未有过宿主 API，安装确认页批准的是不存在的权限） |
+| `TestCapabilityWithoutAPIListIsAccurate` | 白名单必须**为空**——2026-12-03 起每个已知能力都被至少一个宿主 API 使用；任何新增条目都要显式改断言并说明理由 |
 | `TestStatusEnumMatchesModelConstants` | 插件侧 `status` 枚举字面量与 `model.PostStatus*` 常量一致（内部测试 import model，不影响 `go list -deps` 的 gorm 计数——它只算非测试构建图） |
 | `TestAPISchemasCoverAllMethods` / `TestSchema*` | schema 与 `params` 同源：覆盖全部方法、`required` 与声明一致、无必填时不写 `required`、`Enum` 进文档、类型映射、根是 object 且带 description、结果可序列化 |
 | `TestSchemaTypePanicsOnUnmappedFieldType` | 新增 `FieldType` 忘了同步 `schemaType` 时 panic。这条只能单独测：`apiSpecs` 里每个类型都有显式 case，`TestAPISchemasCoverAllMethods` 永远走不到 default 分支 |
@@ -693,7 +710,7 @@ supervisor 的测试**分两层**，缺一层就有盲区：`buildPluginEnv`/`ba
   管理员看的就是这份清单。**同时必须让至少一个 `apiSpec` 要求它**，否则它会出现在安装确认页
   却没有任何 API 使用（`TestEveryAPIMethodDeclaresACapability` 查的是反方向：每个 API 都登记了已知能力；
   `TestEveryCapabilityUsedByAnAPI` 查这一方向）。
-  真想先声明后实现，只能把能力加进 `capabilityWithoutAPI` 白名单——**那张表只许变短**，
+  真想先声明后实现，只能把能力加进 `capabilityWithoutAPI` 白名单——**那张表现在是空表，应当保持为空**，
   增长必须同步改 `TestCapabilityWithoutAPIListIsAccurate` 的 `require.Subset` 断言并说明理由。
 - 新增宿主 API：**只加 `apiSpecs` 一条**（method / cap / write / params / audit / build）。
   参数写进 `params []Field`，审计写进 `AuditSpec`——**不要再写第二个匿名 struct 或

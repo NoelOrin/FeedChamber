@@ -64,9 +64,16 @@
 - `theme_tokens` 的身份是 `(token, mode)`（复合唯一索引 `idx_theme_token_mode`）：同一 token 的明暗两套覆盖各占一行。`Upsert` 按 `token AND mode` 匹配，`DeleteByToken` 删全部模式、`DeleteByTokenMode` 删单个模式。
 - `snippet` 的 `ListEnabled` 不按 `position` 列过滤（权威位置是 `EffectivePosition()`，见 service 层）。
 
-## 插件版本历史（2026-11-05）
+## 插件版本历史（2026-11-05，2026-12-03 修订）
 
 `plugin_version.go` / `plugin_version_sql.go`：`Create` / `ListByPlugin`（`created_at DESC`）/ `Get` / `DeleteByPlugin`（卸载时清理历史）。
+
+**`DeleteByPlugin` 现在真的有调用方了**：此前它零调用，卸载后版本历史残留，
+回滚还能把已卸载的插件「复活」成一个没有安装记录的幽灵。
+
+**`GetByPluginID` 未命中时返回 `(nil, ErrNotFound)`**，不再是「零值指针 + 错误」。
+调用方按 `err == nil` 判定存在时，一个非 nil 的零值指针会被误当成「有旧记录」——
+升级回滚路径曾因此把首次安装的失败走成「恢复旧记录」。
 
 ## 浏览记录 / 续读位置（2026-11-09）
 

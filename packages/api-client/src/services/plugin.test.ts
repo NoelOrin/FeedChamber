@@ -1,14 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { post } from '../client';
+import { post, postLongRunning } from '../client';
 import { PermissionCode } from '../constants';
 import { pluginService } from './plugin';
 
-vi.mock('../client', () => ({ post: vi.fn() }));
+vi.mock('../client', () => ({ post: vi.fn(), postLongRunning: vi.fn() }));
 
 const postMock = vi.mocked(post);
+const longMock = vi.mocked(postLongRunning);
 
 beforeEach(() => {
 	postMock.mockReset();
+	longMock.mockReset();
 });
 
 describe('pluginService v2 contract', () => {
@@ -38,16 +40,19 @@ describe('pluginService v2 contract', () => {
 		expect(postMock).toHaveBeenCalledWith('/admin/plugins/sources/src-1/reject', {});
 	});
 
-	it('install(input) sends the exact PluginInstallInput body to /install', () => {
+	// 安装会同步执行 git clone + npm install（各 120s 上限），必须走长任务入口：
+	// 用默认 3s 预算的话前端必然先报超时，而后端其实还在装。
+	it('install(input) uses the long-running entry (not the 3s default budget)', () => {
 		const input = { plugin_id: 'x', source_id: 'y', manifest: '{}' };
 		pluginService.install(input);
-		expect(postMock).toHaveBeenCalledWith('/admin/plugins/install', input);
+		expect(longMock).toHaveBeenCalledWith('/admin/plugins/install', input);
+		expect(postMock).not.toHaveBeenCalled();
 	});
 
 	it('install(input) forwards the optional dir when provided', () => {
 		const input = { plugin_id: 'x', source_id: 'y', manifest: '{}', dir: '/srv/plugins/x' };
 		pluginService.install(input);
-		expect(postMock).toHaveBeenCalledWith('/admin/plugins/install', input);
+		expect(longMock).toHaveBeenCalledWith('/admin/plugins/install', input);
 	});
 
 	it('uninstall(id) posts to {id}/uninstall with an empty body', () => {
@@ -60,28 +65,12 @@ describe('pluginService v2 contract', () => {
 		expect(postMock).toHaveBeenCalledWith('/admin/plugins/installs/list', {});
 	});
 
-	it('update(id, body) includes enabled:true in the body', () => {
-		pluginService.update('x', {
-			name: 'demo',
-			version: '1.0.0',
-			author: 'me',
-			description: 'desc',
-			homepage: 'https://example.com',
-			settings: '{}',
-			enabled: true,
-		});
-		expect(postMock).toHaveBeenCalledWith(
-			'/admin/plugins/x/update',
-			expect.objectContaining({ enabled: true, id: 'x' }),
-		);
-	});
-
-	it('update(id, body) keeps enabled:false instead of dropping the falsy value', () => {
-		pluginService.update('x', { enabled: false });
-		expect(postMock).toHaveBeenCalledWith(
-			'/admin/plugins/x/update',
-			expect.objectContaining({ enabled: false, id: 'x' }),
-		);
+	// 元数据编辑不再携带 enabled：启停唯一入口是 setEnabled。
+	it('update(id, body) posts metadata only, never enabled', () => {
+		pluginService.update('x', { name: 'demo', version: '1.0.0', settings: '{}' });
+		const [, body] = postMock.mock.calls[0] as [string, Record<string, unknown>];
+		expect(body).toMatchObject({ id: 'x', name: 'demo' });
+		expect(body).not.toHaveProperty('enabled');
 	});
 
 	it('setEnabled(id, enabled) posts to {id}/status', () => {
@@ -94,16 +83,17 @@ describe('pluginService v2 contract', () => {
 		expect(postMock).toHaveBeenCalledWith('/admin/plugins/x/delete', {});
 	});
 
-	it('preview(input) posts the exact PluginInstallInput body to /preview', () => {
+	// 预览同样会临时拉一次代码读 package.json，也是长任务。
+	it('preview(input) uses the long-running entry', () => {
 		const input = { plugin_id: 'x', source_id: 'y', manifest: '{}' };
 		pluginService.preview(input);
-		expect(postMock).toHaveBeenCalledWith('/admin/plugins/preview', input);
+		expect(longMock).toHaveBeenCalledWith('/admin/plugins/preview', input);
 	});
 
 	it('preview(input) forwards the optional dir when provided', () => {
 		const input = { plugin_id: 'x', source_id: 'y', manifest: '{}', dir: '/srv/plugins/x' };
 		pluginService.preview(input);
-		expect(postMock).toHaveBeenCalledWith('/admin/plugins/preview', input);
+		expect(longMock).toHaveBeenCalledWith('/admin/plugins/preview', input);
 	});
 
 	it('listVersions(pluginId) posts { plugin_id } to versions/list', () => {
@@ -111,9 +101,9 @@ describe('pluginService v2 contract', () => {
 		expect(postMock).toHaveBeenCalledWith('/admin/plugins/versions/list', { plugin_id: 'x' });
 	});
 
-	it('rollback(id, versionId) posts { version_id } to {id}/rollback', () => {
+	it('rollback(id, versionId) uses the long-running entry', () => {
 		pluginService.rollback('x', 'v-1');
-		expect(postMock).toHaveBeenCalledWith('/admin/plugins/x/rollback', { version_id: 'v-1' });
+		expect(longMock).toHaveBeenCalledWith('/admin/plugins/x/rollback', { version_id: 'v-1' });
 	});
 });
 

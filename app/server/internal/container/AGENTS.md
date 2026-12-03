@@ -12,7 +12,16 @@
 | runtime.go | `Runtime` + `(*Container).Start(ctx) (*Runtime, error)` + `Runtime.Shutdown()` |
 | plugin_api_deps.go | `newPluginAPIDeps` 把真实 service 适配成 `internal/plugin.APIDeps` 的七个接缝；`hostRuntime` 把 `*plugin.Host` 适配成 `service.PluginRuntime` |
 
-## 插件接线（2026-11-05）
+## 插件接线（2026-11-05，2026-12-03 修订）
+
+**`StartPlugin` 增加 `dir` 参数**：插件目录由 `plugin_installs.dir` 传入，不再由宿主按
+`HostOptions.PluginRoot` 重算。两处各算一次的代价是「显式 dir 安装的插件在运行期指向
+另一个（可能不存在的）目录」，而 `resumePlugins` 也会用错目录。`PluginRoot` 现在只
+记录根路径，不参与启动。
+
+**`hostRuntime` 增加 `Managed`**：转发 `Host.Managed(id)`。service 层的停/起判据
+从 `Running` 换成了它——崩溃后退避等待重启时进程已死但 supervisor 仍在，用 `Running`
+会让卸载后进程复活、启用时撞「已在运行」。
 
 `New` 里三处装配缺一不可，前两处均有 `plugin_wiring_test.go` 断言：
 

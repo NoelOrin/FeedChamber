@@ -60,7 +60,7 @@ func TestNew_WiresPluginHostRuntime(t *testing.T) {
 	c := newTestContainer(t)
 
 	require.True(t, c.PluginHost.HasAPIDeps(),
-		"Host 必须有 APIDepsFor，否则宿主的 9 个 api.* 方法全是空壳")
+		"Host 必须有 APIDepsFor，否则宿主的 10 个 api.* 方法全是空壳")
 	require.True(t, c.PluginSvc.HasRuntime(),
 		"PluginService 必须注入 runtime，否则后台管理动作驱动不了子进程")
 }

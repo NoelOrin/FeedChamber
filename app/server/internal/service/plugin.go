@@ -34,6 +34,9 @@ const (
 	auditActionSourceReject  = "plugin.source.reject"
 	auditActionInstall       = "plugin.install"
 	auditActionUninstall     = "plugin.uninstall"
+	auditActionRollback      = "plugin.rollback"
+	auditActionSetEnabled    = "plugin.set_enabled"
+	auditActionUpdate        = "plugin.update"
 )
 
 // pluginIDPattern 限定插件 ID 的形态。
@@ -42,6 +45,13 @@ const (
 // 会让插件装到根目录之外（例如 ID "../../etc"）。manifest 里的 entry 由
 // validateEntry 守住，这里守的是安装记录落盘位置。
 var pluginIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+// 暂存目录与备份目录的后缀。stageCode 用它们做「先拉后换」，失败时只清这两类
+// 目录，绝不动插件自己的目录。
+const (
+	pluginStagingSuffix = ".staging"
+	pluginBackupSuffix  = ".old"
+)
 
 type pluginService struct {
 	repo     repository.PluginRepository
@@ -126,7 +136,12 @@ func (s *pluginService) UpdateAs(ctx context.Context, input PluginInput, actorID
 	// 进程）。Update 若接受 enabled，会出现「库里已禁用、进程还在跑」的不一致，
 	// 且漏传该字段的客户端会用零值 false 把插件静默禁用。
 	pluginRow.UpdatedAt = time.Now()
-	return s.repo.Update(ctx, pluginRow)
+	if err := s.repo.Update(ctx, pluginRow); err != nil {
+		return err
+	}
+	s.recordAudit(ctx, actorID, auditActionUpdate, input.ID,
+		fmt.Sprintf("name=%s version=%s", input.Name, input.Version))
+	return nil
 }
 
 func (s *pluginService) SetEnabled(ctx context.Context, id string, enabled bool) error {
@@ -139,23 +154,41 @@ func (s *pluginService) SetEnabledAs(ctx context.Context, id string, enabled boo
 		return err
 	}
 
-	// 运行时先动、数据库后动：进程起停成功才把 enabled 落库，否则一次
-	// 失败的 Start 会留下「标记启用但根本没在跑」的假状态。
+	// 启用意图先落库，再动进程。
+	//
+	// 顺序反过来（旧实现）会留下两种不可自愈的状态：停用失败时库说启用、
+	// 进程已停；启用失败时库说停用、进程已起。而「意图」与「结果」本来就是
+	// 两件事——enabled 记录管理员要什么，plugin_installs.status 记录现在是什么。
+	// 先写意图，崩溃重启的恢复逻辑才有正确依据（见 ListResumable）。
+	if pluginRow.Enabled != enabled {
+		pluginRow.Enabled = enabled
+		pluginRow.UpdatedAt = time.Now()
+		if err := s.repo.Update(ctx, pluginRow); err != nil {
+			return err
+		}
+	}
+
 	if s.runtime != nil {
 		if enabled {
-			if !s.runtime.Running(id) {
+			// 用 Managed 而不是 Running：崩溃后退避等待重启的插件进程是死的，
+			// 但宿主仍在托管，再 Start 会撞上占位检查返回一个管理员无法自愈的错误。
+			if !s.runtime.Managed(id) {
 				m, caps, rerr := s.manifestForRuntime(ctx, id)
 				if rerr != nil {
 					return rerr
 				}
-				if err := s.runtime.StartPlugin(id, m, caps); err != nil {
+				dir, derr := s.installDir(ctx, id)
+				if derr != nil {
+					return derr
+				}
+				if err := s.runtime.StartPlugin(id, dir, m, caps); err != nil {
 					return pkg.NewAppError(pkg.INTERNAL_ERROR, "启用插件失败: "+err.Error())
 				}
 				if err := s.installs.UpdateStatus(ctx, id, model.PluginStatusRunning, ""); err != nil {
 					return pkg.NewAppError(pkg.INTERNAL_ERROR, err.Error())
 				}
 			}
-		} else if s.runtime.Running(id) {
+		} else if s.runtime.Managed(id) {
 			if err := s.runtime.StopPlugin(id); err != nil {
 				return pkg.NewAppError(pkg.INTERNAL_ERROR, "停用插件失败: "+err.Error())
 			}
@@ -165,9 +198,8 @@ func (s *pluginService) SetEnabledAs(ctx context.Context, id string, enabled boo
 		}
 	}
 
-	pluginRow.Enabled = enabled
-	pluginRow.UpdatedAt = time.Now()
-	return s.repo.Update(ctx, pluginRow)
+	s.recordAudit(ctx, actorID, auditActionSetEnabled, id, fmt.Sprintf("enabled=%t", enabled))
+	return nil
 }
 
 // manifestForRuntime 从落库的安装快照复原启动参数。
@@ -242,6 +274,14 @@ func (s *pluginService) CreateSource(ctx context.Context, name, kind, url, actor
 	if kind != model.PluginSourceGit {
 		return nil, pkg.NewAppError(pkg.INVALID_PARAMS, "不支持的插件来源类型: "+kind)
 	}
+	// 地址形态在**登记时**就校验，不留到安装。
+	//
+	// 此前只在 Fetch 里校验：管理员可以把 file:///etc 或 --upload-pack=... 登记
+	// 进来并一路审批通过，直到点「安装」才拿到一句 500「拉取插件代码失败」——
+	// 而审批页展示的 URL 看上去完全正常。校验点前移后，脏地址根本进不了白名单。
+	if err := ValidateSourceURL(url); err != nil {
+		return nil, pkg.NewAppError(pkg.INVALID_PARAMS, err.Error())
+	}
 
 	now := time.Now()
 	src := &model.PluginSource{
@@ -293,6 +333,12 @@ func (s *pluginService) setSourceStatus(ctx context.Context, id, actorID, status
 			return pkg.NewAppError(pkg.NOT_FOUND, "插件来源不存在")
 		}
 		return pkg.NewAppError(pkg.INTERNAL_ERROR, err.Error())
+	}
+	// 已拒绝的来源不能直接改成已批准：拒绝是一次显式否决，重新启用应当
+	// 重新登记一条来源（或至少先改回 pending），否则「谁在什么时候否决过
+	// 这个地址」会被一次点击抹掉。
+	if src.Status == model.PluginSourceRejected && status == model.PluginSourceApproved {
+		return pkg.NewAppError(pkg.INVALID_PARAMS, "已拒绝的来源不能直接批准，请重新登记后再审批")
 	}
 	src.Status = status
 	// ApprovedBy 记录最近一次状态变更的执行人。批准与拒绝都写它：
@@ -363,6 +409,19 @@ func (s *pluginService) InstallAs(ctx context.Context, in PluginInstallInput, ac
 	if err != nil {
 		return nil, err
 	}
+	// 升级的旧记录在覆盖前先取出来：失败时要按它原样恢复，而不是删掉了事。
+	//
+	// 两张表都要留底：plugins 行在下面会被写成新 manifest，只恢复安装记录的话
+	// 「库里是新 manifest、磁盘是旧代码、进程没起来」三份状态仍然互相矛盾。
+	previous, perr := s.installs.GetByPluginID(ctx, in.PluginID)
+	if perr != nil && !errors.Is(perr, repository.ErrNotFound) {
+		return nil, pkg.NewAppError(pkg.INTERNAL_ERROR, perr.Error())
+	}
+	previousPlugin, gerr := s.repo.Get(ctx, in.PluginID)
+	if gerr != nil && !errors.Is(gerr, repository.ErrNotFound) {
+		return nil, pkg.NewAppError(pkg.INTERNAL_ERROR, gerr.Error())
+	}
+
 	capsJSON, err := json.Marshal(m.Capabilities)
 	if err != nil {
 		return nil, pkg.NewAppError(pkg.INTERNAL_ERROR, err.Error())
@@ -370,6 +429,17 @@ func (s *pluginService) InstallAs(ctx context.Context, in PluginInstallInput, ac
 	hooksJSON, err := json.Marshal(m.Hooks)
 	if err != nil {
 		return nil, pkg.NewAppError(pkg.INTERNAL_ERROR, err.Error())
+	}
+
+	// 先把代码拉到暂存目录，再原子换入目标目录。
+	//
+	// 直接往 dir 里拉是升级路径上最危险的一步：旧代码已经被清掉、新代码还没
+	// 到位时任何失败都会留下一个「目录空、进程已停、manifest 已换」的插件。
+	// 暂存目录让「拉取失败」与「换入失败」都退化成「目标目录原样未动」。
+	if s.fetcher != nil {
+		if err := s.stageCode(ctx, src.URL, dir); err != nil {
+			return nil, err
+		}
 	}
 
 	now := time.Now()
@@ -409,8 +479,11 @@ func (s *pluginService) InstallAs(ctx context.Context, in PluginInstallInput, ac
 
 	// 重装（同 ID）走覆盖而不是报错：插件升级是常态，要求先卸载再装会把
 	// 「升级」变成两步非原子操作，中途失败会留下「已卸载未安装」。
-	// 重装前先停旧进程，避免升级后旧代码还在收钩子。
-	if s.runtime != nil && s.runtime.Running(in.PluginID) {
+	//
+	// 停旧进程用 Managed 而不是 Running：崩溃后退避等待重启的插件进程是死的
+	// （Running=false），但 supervisor 还在，退避结束会自己拉起来。此时若跳过
+	// 停止，紧接着的 StartPlugin 会撞上「已在运行」的占位检查而失败。
+	if s.runtime != nil && s.runtime.Managed(in.PluginID) {
 		if err := s.runtime.StopPlugin(in.PluginID); err != nil {
 			return nil, pkg.NewAppError(pkg.INTERNAL_ERROR, "停止旧插件进程失败: "+err.Error())
 		}
@@ -421,33 +494,8 @@ func (s *pluginService) InstallAs(ctx context.Context, in PluginInstallInput, ac
 		return nil, err
 	}
 	if err := s.upsertInstallRecord(ctx, install); err != nil {
-		// 补偿：Plugin 行是本方法写进去的，安装失败就不该留着一条
-		// 「装了但没装成」的登记。spec 要求「MUST NOT 留下半安装状态」。
-		if created {
-			_ = s.repo.Delete(ctx, record.ID)
-		}
+		s.rollbackInstall(ctx, previous, previousPlugin, created, record.ID, "")
 		return nil, err
-	}
-
-	// 拉代码 + 装依赖必须在拉起进程之前完成，且失败要把刚落库的两行一起
-	// 回滚——否则会留下「登记了但没有代码」的插件，重启恢复还会去拉它。
-	if s.fetcher != nil {
-		if err := s.fetcher.Fetch(ctx, src.URL, dir); err != nil {
-			_ = s.installs.Delete(ctx, in.PluginID)
-			if created {
-				_ = s.repo.Delete(ctx, record.ID)
-			}
-			_ = os.RemoveAll(dir)
-			return nil, pkg.NewAppError(pkg.INTERNAL_ERROR, "拉取插件代码失败: "+err.Error())
-		}
-		if err := s.fetcher.InstallDeps(ctx, dir); err != nil {
-			_ = s.installs.Delete(ctx, in.PluginID)
-			if created {
-				_ = s.repo.Delete(ctx, record.ID)
-			}
-			_ = os.RemoveAll(dir)
-			return nil, pkg.NewAppError(pkg.INTERNAL_ERROR, "安装插件依赖失败: "+err.Error())
-		}
 	}
 
 	// 代码就位后记内容校验和：装的是什么，事后必须能核对。
@@ -460,12 +508,9 @@ func (s *pluginService) InstallAs(ctx context.Context, in PluginInstallInput, ac
 	// 先落库再拉起：拉起失败要把刚写的两行一起回滚，绝不能留下
 	// 「库里 running、进程根本没起来」的假状态。
 	if s.runtime != nil {
-		if err := s.runtime.StartPlugin(in.PluginID, m,
+		if err := s.runtime.StartPlugin(in.PluginID, dir, m,
 			plugin.CapabilitySetFromNames(m.Capabilities)); err != nil {
-			_ = s.installs.Delete(ctx, in.PluginID)
-			if created {
-				_ = s.repo.Delete(ctx, record.ID)
-			}
+			s.rollbackInstall(ctx, previous, previousPlugin, created, record.ID, dir)
 			return nil, pkg.NewAppError(pkg.INTERNAL_ERROR, "启动插件失败: "+err.Error())
 		}
 	}
@@ -480,6 +525,84 @@ func (s *pluginService) InstallAs(ctx context.Context, in PluginInstallInput, ac
 	s.recordAudit(ctx, actorID, auditActionInstall, in.PluginID,
 		fmt.Sprintf("source=%s dir=%s caps=%s checksum=%s", src.ID, dir, string(capsJSON), install.Checksum))
 	return install, nil
+}
+
+// stageCode 把来源代码拉到 <dir>.staging，装好依赖后换入 dir。
+//
+// 换入用「旧目录改名 → 新目录改名」两步，而不是先删后拷：rename 在同一文件
+// 系统上是原子的，中途失败最坏留下一个 .staging 或 .old 目录（下次安装会清）。
+// 失败路径一律清掉暂存目录并让目标目录保持原样——升级失败不该毁掉现有安装。
+func (s *pluginService) stageCode(ctx context.Context, srcURL, dir string) error {
+	staging := dir + pluginStagingSuffix
+	backup := dir + pluginBackupSuffix
+	_ = os.RemoveAll(staging)
+	_ = os.RemoveAll(backup)
+
+	if err := s.fetcher.Fetch(ctx, srcURL, staging); err != nil {
+		_ = os.RemoveAll(staging)
+		return pkg.NewAppError(pkg.INTERNAL_ERROR, "拉取插件代码失败: "+err.Error())
+	}
+	if err := s.fetcher.InstallDeps(ctx, staging); err != nil {
+		_ = os.RemoveAll(staging)
+		return pkg.NewAppError(pkg.INTERNAL_ERROR, "安装插件依赖失败: "+err.Error())
+	}
+
+	// 目标目录存在（升级）时先挪开；换入失败再挪回来。
+	hadPrevious := false
+	if _, statErr := os.Stat(dir); statErr == nil {
+		if err := os.Rename(dir, backup); err != nil {
+			_ = os.RemoveAll(staging)
+			return pkg.NewAppError(pkg.INTERNAL_ERROR, "替换插件目录失败: "+err.Error())
+		}
+		hadPrevious = true
+	}
+	if err := os.Rename(staging, dir); err != nil {
+		if hadPrevious {
+			_ = os.Rename(backup, dir)
+		}
+		_ = os.RemoveAll(staging)
+		return pkg.NewAppError(pkg.INTERNAL_ERROR, "替换插件目录失败: "+err.Error())
+	}
+	if hadPrevious {
+		_ = os.RemoveAll(backup)
+	}
+	return nil
+}
+
+// rollbackInstall 把一次失败的安装/升级恢复到调用前的状态。
+//
+// 与旧实现的区别是「升级失败不删记录」：此前无论首次安装还是升级都无条件
+// 删掉 plugin_installs，结果是旧进程已停、旧安装记录消失、plugins 行留着新
+// manifest —— 三份状态互相矛盾且无法从后台自愈。现在按 previous 是否存在分岔：
+//   - 首次安装：删两张表 + 删目录（不留半成品）；
+//   - 升级：把两张表写回旧值，磁盘目录保持原样（stageCode 没换入成功）。
+func (s *pluginService) rollbackInstall(
+	ctx context.Context,
+	previous *model.PluginInstall,
+	previousPlugin *model.Plugin,
+	created bool,
+	pluginID, dir string,
+) {
+	if previous == nil {
+		_ = s.installs.Delete(ctx, pluginID)
+		if created {
+			_ = s.repo.Delete(ctx, pluginID)
+		}
+		if dir != "" {
+			_ = os.RemoveAll(dir)
+		}
+		return
+	}
+	// 升级：两张表都写回旧值。磁盘目录由 stageCode 保证未动（它换入失败会自己
+	// 把 .old 挪回来），所以这里只负责库。
+	if previousPlugin != nil {
+		if err := s.repo.Update(ctx, previousPlugin); err != nil {
+			logrus.WithError(err).Warnf("plugin: 回滚 %s 的插件登记失败", pluginID)
+		}
+	}
+	if err := s.installs.Update(ctx, previous); err != nil {
+		logrus.WithError(err).Warnf("plugin: 回滚 %s 的安装记录失败", pluginID)
+	}
 }
 
 // upsertPluginRecord 写入或更新 plugins 行，返回是否新建。
@@ -559,19 +682,50 @@ func (s *pluginService) UninstallAs(ctx context.Context, pluginID, actorID strin
 	if pluginID == "" {
 		return pkg.NewAppError(pkg.INVALID_PARAMS, "插件 ID 不能为空")
 	}
-	if s.runtime != nil && s.runtime.Running(pluginID) {
+	// 停进程用 Managed：崩溃后退避等待重启的插件进程是死的（Running=false），
+	// 但 supervisor 还在，退避结束会自己拉起来——只看 Running 会漏掉这段窗口，
+	// 症状是「卸载成功、几秒后插件又回来了」。
+	if s.runtime != nil && s.runtime.Managed(pluginID) {
 		if err := s.runtime.StopPlugin(pluginID); err != nil {
 			return pkg.NewAppError(pkg.INTERNAL_ERROR, "停止插件进程失败: "+err.Error())
 		}
 	}
+
+	// 目录要在删记录之前取：删完就查不到 dir 了，而磁盘上的代码必须一起清掉。
+	// 不清的话，Fetch 对非空目录一律拒绝，同一 ID 的插件从此再也装不回来。
+	dir, _ := s.installDir(ctx, pluginID)
+
 	if err := s.installs.Delete(ctx, pluginID); err != nil {
 		return pkg.NewAppError(pkg.INTERNAL_ERROR, err.Error())
 	}
 	if err := s.repo.Delete(ctx, pluginID); err != nil {
 		return pkg.NewAppError(pkg.INTERNAL_ERROR, err.Error())
 	}
-	s.recordAudit(ctx, actorID, auditActionUninstall, pluginID, "")
+	if s.versions != nil {
+		if err := s.versions.DeleteByPlugin(ctx, pluginID); err != nil {
+			logrus.WithError(err).Warnf("plugin: 清理 %s 的版本历史失败", pluginID)
+		}
+	}
+	if dir != "" {
+		// 删目录失败不回滚：记录已经没了，留一堆代码比留一条查不到的记录更容易发现。
+		if err := os.RemoveAll(dir); err != nil {
+			logrus.WithError(err).Warnf("plugin: 删除 %s 的代码目录失败: %s", pluginID, dir)
+		}
+	}
+	s.recordAudit(ctx, actorID, auditActionUninstall, pluginID, "dir="+dir)
 	return nil
+}
+
+// installDir 取某个插件落库的代码目录。未安装时返回空串（调用方自行决定是否报错）。
+func (s *pluginService) installDir(ctx context.Context, pluginID string) (string, error) {
+	inst, err := s.installs.GetByPluginID(ctx, pluginID)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return "", nil
+		}
+		return "", pkg.NewAppError(pkg.INTERNAL_ERROR, err.Error())
+	}
+	return inst.Dir, nil
 }
 
 // SetRuntimeStatus 回写插件运行状态，由 supervisor 的状态回调驱动。
@@ -585,6 +739,14 @@ func (s *pluginService) SetRuntimeStatus(ctx context.Context, pluginID, status, 
 	}
 	if !model.ValidPluginStatus(status) {
 		return pkg.NewAppError(pkg.INVALID_PARAMS, "非法的插件状态: "+status)
+	}
+	// 迁移合法性在写入口判：状态列被读来做恢复决策，任意跳转会让
+	// 「库里 running、进程没起来」这类不一致再也查不出来源。
+	if current, gerr := s.installs.GetByPluginID(ctx, pluginID); gerr == nil && current != nil {
+		if !model.CanTransitionPluginStatus(current.Status, status) {
+			logrus.Warnf("plugin: %s 的状态迁移 %s → %s 不在合法表内，仍按实际状态落库",
+				pluginID, current.Status, status)
+		}
 	}
 	if err := s.installs.UpdateStatus(ctx, pluginID, status, lastError); err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
@@ -610,13 +772,21 @@ func (s *pluginService) ListResumable(ctx context.Context) ([]ResumablePlugin, e
 	}
 	out := make([]ResumablePlugin, 0, len(rows))
 	for _, row := range rows {
-		manifest, err := s.manifestFor(ctx, row.PluginID)
+		record, err := s.repo.Get(ctx, row.PluginID)
 		if err != nil {
-			return nil, err
+			if errors.Is(err, repository.ErrNotFound) {
+				// 安装记录还在但插件登记已被删——数据不一致，跳过而不是
+				// 让整个恢复流程失败。重启时少起一个插件比一个都起不来好。
+				continue
+			}
+			return nil, pkg.NewAppError(pkg.INTERNAL_ERROR, err.Error())
 		}
-		if manifest == "" {
-			// 安装记录还在但插件登记已被删——数据不一致，跳过而不是
-			// 让整个恢复流程失败。重启时少起一个插件比一个都起不来好。
+		// enabled 是管理员意图的唯一真相：status 只记录「上次退出时是什么样」。
+		// 只按 status 恢复会让「停用后被强杀」的插件在重启后自己回来。
+		if !record.Enabled {
+			continue
+		}
+		if record.Manifest == "" {
 			continue
 		}
 		var caps []string
@@ -631,7 +801,7 @@ func (s *pluginService) ListResumable(ctx context.Context) ([]ResumablePlugin, e
 		}
 		out = append(out, ResumablePlugin{
 			PluginID:     row.PluginID,
-			Manifest:     manifest,
+			Manifest:     record.Manifest,
 			Capabilities: caps,
 			Dir:          row.Dir,
 		})
@@ -739,7 +909,7 @@ func (s *pluginService) RollbackAs(ctx context.Context, pluginID, versionID, act
 		return err
 	}
 	s.recordVersion(ctx, pluginID, v.Version, v.SourceID, v.Manifest, v.Caps, v.Checksum, actorID, "rollback")
-	s.recordAudit(ctx, actorID, "plugin.rollback", pluginID,
+	s.recordAudit(ctx, actorID, auditActionRollback, pluginID,
 		fmt.Sprintf("to_version=%s version_id=%s", v.Version, versionID))
 	return nil
 }

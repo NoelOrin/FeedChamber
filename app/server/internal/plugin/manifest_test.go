@@ -15,14 +15,14 @@ func TestParseManifestValid(t *testing.T) {
 		"version": "1.0.0",
 		"protocol_version": "1",
 		"hooks": ["post.created", "comment.created"],
-		"capabilities": ["posts:read", "kv:write"]
+		"capabilities": ["posts:write", "kv:write"]
 	}`)
 	m, err := plugin.ParseManifest(raw)
 	require.NoError(t, err)
 	require.Equal(t, "hello", m.Name)
 	require.Equal(t, plugin.ProtocolVersion1, m.ProtocolVersion)
 	require.Equal(t, []string{"post.created", "comment.created"}, m.Hooks)
-	require.Equal(t, []string{"posts:read", "kv:write"}, m.Capabilities)
+	require.Equal(t, []string{"posts:write", "kv:write"}, m.Capabilities)
 }
 
 func TestParseManifestRejectsUnknownProtocol(t *testing.T) {
@@ -63,11 +63,11 @@ func TestManifestValidateRejectsUnknownCapabilities(t *testing.T) {
 	m, err := plugin.ParseManifest([]byte(`{
 		"name": "x", "version": "1", "protocol_version": "1",
 		"hooks": ["post.created"],
-		"capabilities": ["posts:read", "posts:teleport"]
+		"capabilities": ["posts:write", "posts:teleport"]
 	}`))
 	require.NoError(t, err, "解析阶段不校验 capability，交给 Validate")
 
-	known := map[string]struct{}{"posts:read": {}, "kv:write": {}}
+	known := map[string]struct{}{"posts:write": {}, "kv:write": {}}
 	err = m.Validate(known)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "posts:teleport")
@@ -78,10 +78,10 @@ func TestManifestValidateAcceptsKnownCapabilitiesAndRequiresHook(t *testing.T) {
 	m, err := plugin.ParseManifest([]byte(`{
 		"name": "x", "version": "1", "protocol_version": "1",
 		"hooks": ["post.created"],
-		"capabilities": ["posts:read", "kv:write"]
+		"capabilities": ["posts:write", "kv:write"]
 	}`))
 	require.NoError(t, err)
-	known := map[string]struct{}{"posts:read": {}, "kv:write": {}}
+	known := map[string]struct{}{"posts:write": {}, "kv:write": {}}
 	require.NoError(t, m.Validate(known))
 
 	// 钩子全为未知 → 被丢弃后为空 → 插件没有任何入口，必须拒绝。

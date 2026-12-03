@@ -15,11 +15,27 @@ export function getApiBase(): string {
 	return BASE;
 }
 
+/**
+ * 默认超时。3s 对绝大多数读写够用，但对**同步执行长任务**的端点不够：
+ * 插件安装要 git clone + npm install（后端各 120s 上限），用默认值会让前端
+ * 必然先报 "Request timed out"，而后端其实还在装——用户看到失败、实际成功，
+ * 刷新后插件又出现了。这类端点必须显式声明自己的预算。
+ */
 const DEFAULT_TIMEOUT_MS = 3000;
 
-async function fetchWithTimeout(url: string, options: RequestInit = {}): Promise<Response> {
+/** 单次请求的选项。 */
+export interface RequestOptions {
+	/** 覆盖本次请求的超时（毫秒）。仅用于已知耗时长的端点。 */
+	timeoutMs?: number;
+}
+
+async function fetchWithTimeout(
+	url: string,
+	options: RequestInit = {},
+	timeoutMs = DEFAULT_TIMEOUT_MS,
+): Promise<Response> {
 	const controller = new AbortController();
-	const timeoutId = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
+	const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 	const existingSignal = options.signal;
 	if (existingSignal) {
 		existingSignal.addEventListener('abort', () => controller.abort(), { once: true });
@@ -31,7 +47,7 @@ async function fetchWithTimeout(url: string, options: RequestInit = {}): Promise
 	}
 }
 
-async function authFetch(path: string, options: RequestInit): Promise<Response> {
+async function authFetch(path: string, options: RequestInit, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<Response> {
 	const adapter = getAdapter();
 	const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
 	const headers: Record<string, string> = {
@@ -50,7 +66,7 @@ async function authFetch(path: string, options: RequestInit): Promise<Response> 
 	// forwarded explicitly to keep the HttpOnly session credential attached.
 	if (isSSR) {
 		const ssrCookie = await adapter.getSsrCookie();
-		if (ssrCookie) headers['cookie'] = ssrCookie;
+		if (ssrCookie) headers.cookie = ssrCookie;
 
 		// Same reasoning for the correlation id: nginx assigned one to the SSR
 		// request that is rendering this page, so pass it on and let the backend
@@ -68,7 +84,7 @@ async function authFetch(path: string, options: RequestInit): Promise<Response> 
 
 	let res: Response;
 	try {
-		res = await fetchWithTimeout(url, fetchOpts);
+		res = await fetchWithTimeout(url, fetchOpts, timeoutMs);
 	} catch (err) {
 		if (err instanceof DOMException && err.name === 'AbortError') {
 			throw new NetworkError(`Request timed out: ${path}`);
@@ -84,7 +100,7 @@ async function authFetch(path: string, options: RequestInit): Promise<Response> 
 			// Both browser and SSR forward cookies automatically via credentials: 'include'.
 			// New HttpOnly cookie already set by server Set-Cookie; just retry.
 			try {
-				res = await fetchWithTimeout(url, { ...fetchOpts, headers });
+				res = await fetchWithTimeout(url, { ...fetchOpts, headers }, timeoutMs);
 			} catch (err) {
 				if (err instanceof DOMException && err.name === 'AbortError') {
 					throw new NetworkError(`Request timed out: ${path}`);
@@ -115,8 +131,8 @@ async function authFetch(path: string, options: RequestInit): Promise<Response> 
 	return res;
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-	const res = await authFetch(path, options);
+async function request<T>(path: string, options: RequestInit = {}, opts: RequestOptions = {}): Promise<T> {
+	const res = await authFetch(path, options, opts.timeoutMs);
 	const json: ApiResponse<T> = await res.json();
 
 	if (json.code !== 0 && json.code !== 200) {
@@ -125,8 +141,12 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 	return json.data as T;
 }
 
-async function requestPaginated<T>(path: string, options: RequestInit = {}): Promise<{ data: T; total: number }> {
-	const res = await authFetch(path, options);
+async function requestPaginated<T>(
+	path: string,
+	options: RequestInit = {},
+	opts: RequestOptions = {},
+): Promise<{ data: T; total: number }> {
+	const res = await authFetch(path, options, opts.timeoutMs);
 	const json: PaginatedResponse<T> = await res.json();
 
 	if (json.code !== 0 && json.code !== 200) {
@@ -145,11 +165,27 @@ export function get<T>(path: string): Promise<T> {
 	return request<T>(path, { method: 'GET' });
 }
 
-export function post<T>(path: string, body?: unknown): Promise<T> {
-	return request<T>(path, {
-		method: 'POST',
-		body: body !== undefined ? JSON.stringify(body) : undefined,
-	});
+export function post<T>(path: string, body?: unknown, opts?: RequestOptions): Promise<T> {
+	return request<T>(
+		path,
+		{
+			method: 'POST',
+			body: body !== undefined ? JSON.stringify(body) : undefined,
+		},
+		opts,
+	);
+}
+
+/**
+ * 供「同步执行长任务」的端点使用（插件 install / preview / rollback）。
+ *
+ * 单独开一个入口而不是给 `post` 传参：调用点必须一眼看出这条请求**不受**
+ * 默认 3s 预算约束，否则下一个人会以为它和普通写接口一样快。
+ */
+export const LONG_RUNNING_TIMEOUT_MS = 300_000;
+
+export function postLongRunning<T>(path: string, body?: unknown): Promise<T> {
+	return post<T>(path, body, { timeoutMs: LONG_RUNNING_TIMEOUT_MS });
 }
 
 export async function postBlob(path: string, body?: unknown): Promise<Blob> {

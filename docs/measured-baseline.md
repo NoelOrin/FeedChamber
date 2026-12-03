@@ -56,20 +56,20 @@ git ls-files '**/AGENTS.md' | grep -v '^AGENTS.md$' | wc -l
 
 | 目录 | 生产文件 | 生产行数 | 测试文件 |
 |---|---:|---:|---:|
-| `internal/service` | 91 | 16525 | 54 |
+| `internal/service` | 91 | 16682 | 54 |
 | `internal/handler` | 49 | 10879 | 7 |
 | `internal/repository` | 106 | 6942 | 12 |
 | `internal/model` | 60 | 3613 | 2 |
 | `internal/gateway` | 18 | 3918 | 13 |
 | `internal/router` | 13 | 975 | 2 |
 | `internal/middleware` | 10 | 799 | 9 |
-| `internal/container` | 4 | 715 | 2 |
+| `internal/container` | 4 | 735 | 2 |
 | `internal/metrics` | 16 | 828 | 4 |
 | `internal/mcp` | 9 | 1688 | 4 |
-| `internal/plugin` | 9 | 2578 | 8 |
+| `internal/plugin` | 10 | 2687 | 8 |
 | `internal/authz` | 1 | 216 | 1 |
 | `server` | 7 | 1755 | 2 |
-| `cmd` | 4 | 676 | 0 |
+| `cmd` | 5 | 721 | 0 |
 | `internal/pkg`（根，不含子包） | 10 | 527 | 2 |
 
 ### 其他关键计数

@@ -88,11 +88,15 @@
 
 `plugin.go` 的 `PluginService` 经 `SetRuntime(PluginRuntime)` 注入子进程宿主（窄接口：`StartPlugin` / `StopPlugin` / `Running`），四个管理动作因此不再是纯元数据登记：
 
-- `Install`：先落两张表，再 `StartPlugin`；失败回滚两表。只有接了 runtime 才把 `plugin_installs.status` 写成 `running`（`ListResumable` 只认 running，否则新装插件永远不被恢复拉起）。
+- `Install`：**先把代码拉到 `<dir>.staging` 并装依赖，再原子换入 `<dir>`**，然后落两张表、起进程。直接往 `<dir>` 里拉是升级路径上最危险的写法——旧代码已清、新代码未到时的任何失败都会留下「目录空、进程已停、manifest 已换」的插件。失败回滚按「首次安装 / 升级」分岔：首次删两表 + 删目录；升级**恢复旧安装记录**（旧实现无条件 `installs.Delete`，会把一次失败的升级变成不可自愈的三方不一致）。
+- `Uninstall`：停进程 → 删两表 → **删版本历史** → **删磁盘目录**。不删目录的话 `Fetch` 对非空目录一律拒绝，同一 ID 从此再也装不回来。
+- **判据用 `Managed` 不用 `Running`**：崩溃后退避等待重启的插件进程是死的（`Running=false`）但 supervisor 还在，退避结束会自己拉起来。只看 `Running` 会让卸载后进程复活、启用时撞「已在运行」。
+- `SetEnabled`：**先写 `plugins.enabled`（意图）再动进程（结果）**。反过来会留下「库说启用、进程已停」这类不可自愈的状态；`enabled` 也是 `ListResumable` 的判据（只按 status 恢复会复活被停用的插件）。
+- 只有接了 runtime 才把 `plugin_installs.status` 写成 `running`（`ListResumable` 只认 running，否则新装插件永远不被恢复拉起）。
 - `SetEnabled(false)` → `StopPlugin` + 置 `stopped`；`SetEnabled(true)` → 从落库 manifest/caps 快照复原并 `StartPlugin` + 置 `running`。
 - `Delete` 与 `Uninstall` 等价：先 `StopPlugin`，再删 `plugins` 与 `plugin_installs` 两张表，最后落审计（此前 `Delete` 只删一行，留下孤儿安装记录与运行中进程）。
 - `ListInstalls`：返回全部安装记录（status / restarts / last_error），供后台展示运行状态。
-- 审计：`InstallAs` / `UninstallAs` / `SetEnabledAs` / `UpdateAs` / `DeleteAs` 接收真实 `actorID`（handler 传 `currentUserID(ctx)`），审计记操作人；无 actor 的旧方法委托并落 `"system"`。
+- 审计：`InstallAs` / `UninstallAs` / `SetEnabledAs` / `UpdateAs` / `DeleteAs` 接收真实 `actorID`（handler 传 `currentUserID(ctx)`），审计记操作人；无 actor 的旧方法委托并落 `"system"`。action 常量集中在 `plugin.go` 顶部（`plugin.install` / `plugin.uninstall` / `plugin.set_enabled` / `plugin.update` / `plugin.rollback` / `plugin.source.*`）——2026-12-03 补上了此前缺失的 `set_enabled` 与 `update` 两条（它们收了 actorID 却从不落审计）。
 - `Update` **不写 `enabled`**：元数据编辑与启停解耦。启停唯一入口是 `SetEnabled`（它同时驱动进程）；若 `Update` 接受 `enabled`，漏传该字段的客户端会用 Go 零值 `false` 把插件静默禁用，且会出现「库里已禁用、进程还在跑」的不一致。
 
 `HostOptions` 的适配层在 `internal/container/plugin_api_deps.go`，`PluginRuntime` 的实现 `hostRuntime` 固定用 `context.Background()` 拉起子进程——`exec.CommandContext(ctx)` 的语义决定不能把 HTTP 请求 ctx 透进去，否则请求结束即杀掉插件。
@@ -216,7 +220,9 @@ email_enabled/elapsed_ms/error/notice）。
 
 - `plugin_fetch.go`：`PluginFetcher` 接缝（`Fetch` / `InstallDeps`）+ `execPluginFetcher` 真实实现（`git clone --depth 1 --single-branch`、`npm install --omit=dev --ignore-scripts`，均带超时与失败清理）。
 - `ValidateSourceURL` 是唯一的来源地址校验：只放行 http/https/git/git@，拒绝 `file://`、含空白/壳元字符、以 `-` 开头（会被 git 当选项）。命令走 `exec.Command` 而非 shell，但这条仍不可删。
-- `Install` 顺序固定为：校验 manifest → 校验来源已审批 → 落两表 → 拉代码 → 装依赖 → 算校验和 → 起进程。任一前置步骤失败必须回滚两表并删目录。
+- `Install` 顺序固定为：校验 manifest → 校验来源已审批 → **拉代码到 `.staging` 并装依赖 → 原子换入目标目录** → 落两表 → 算校验和 → 起进程。失败按「首次 / 升级」分岔回滚（见上文「插件管理动作」一节）。
+- `CreateSource` 在**登记时**就跑 `ValidateSourceURL`：此前只在 fetch 时才校验，管理员可以登记并审批一条 `file:///etc` 或 `--upload-pack=...`，直到点「安装」才拿到一句 500。
+- 来源状态机：`rejected → approved` 被拒（重新启用应当重新登记），`pending → approved` 是唯一正常路径。
 - `HashPluginDir` 计算目录内容 sha256（排除 `node_modules` / `.git`），落 `plugin_installs.checksum` 与版本历史。
 - `Preview` 返回能力/依赖清单（临时目录拉一份读 `package.json`，用完即删），**不落库、不起进程**。
 - `ListVersions` / `RollbackAs`：每次安装/升级落一条 `plugin_versions`（note = install/upgrade/rollback）；回滚按历史 manifest 与来源重装。
